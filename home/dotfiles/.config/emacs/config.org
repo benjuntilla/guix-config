@@ -40,7 +40,7 @@ recursive minibuffer
 
 Save places
 #+begin_src emacs-lisp
-(require 'saveplace-pdf-view)
+(use-package saveplace-pdf-view)
 (save-place-mode 1)
 #+end_src
 
@@ -668,8 +668,8 @@ Automatically revert dired source-file-buffer upon revisit
 #+end_src
 *** ~dirvish~
 #+begin_src emacs-lisp
-(require 'dirvish)
 (use-package dirvish
+  :demand t
   :config (dirvish-override-dired-mode)
   :bind (:map dirvish-mode-map
          ("r" . revert-buffer)
@@ -764,6 +764,8 @@ Use ~embark~ for quick contextual actions
   :bind
   (("C-c SPC" . #'embark-act)
    ("C-c C-SPC" . #'embark-dwim)))
+;; Bundled with Guix's emacs-embark; a separate package elsewhere.
+(use-package embark-consult :after (embark consult))
 #+end_src
 
 Configure ~proselint~ for text modes via ~flymake~
@@ -965,8 +967,10 @@ structural editing. Grammars are installed via the ~guix~ package
 manager.
 #+begin_src emacs-lisp
 (use-package treesit
+  :ensure nil
   :custom
-  (treesit-extra-load-path '("~/.guix-profile/lib/tree-sitter/"))
+  (treesit-extra-load-path '("~/.guix-profile/lib/tree-sitter/"
+                             "/usr/local/share/tree-sitter-grammars/")) ; FreeBSD
   ;; Remap old language modes primarily used for syntax highlighting to Treesitter versions
   (major-mode-remap-alist
     '((css-mode  . css-ts-mode)
@@ -1353,6 +1357,7 @@ Hide modeline
 Display candidate documentation or source in a popup next to the candidate menu.
 #+begin_src emacs-lisp
 (use-package corfu-popupinfo
+  :ensure nil ; ships inside corfu
   :custom
   (corfu-popupinfo-delay nil)
   :config (corfu-popupinfo-mode))
