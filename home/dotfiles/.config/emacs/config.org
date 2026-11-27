@@ -53,7 +53,7 @@ Disable distracting mouse-oriented UI elements
 #+begin_src emacs-lisp
 (menu-bar-mode -1)
 (tool-bar-mode -1)
-(scroll-bar-mode -1)
+(when (fboundp 'scroll-bar-mode) (scroll-bar-mode -1)) ; absent in -nox builds
 (tooltip-mode -1)
 #+end_src
 
@@ -681,6 +681,8 @@ Automatically revert dired source-file-buffer upon revisit
   :custom
   (dirvish-attributes
            '(vc-state subtree-state all-the-icons collapse git-msg file-size))
+  ;; The switches below are GNU ls flags; BSDs ship GNU ls as gls.
+  (insert-directory-program (or (executable-find "gls") "ls"))
   (dired-listing-switches
         "-l --almost-all --human-readable --group-directories-first --no-group")
   (dirvish-default-layout '(0 0 0.4))
