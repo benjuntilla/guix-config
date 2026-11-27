@@ -681,8 +681,6 @@ Automatically revert dired source-file-buffer upon revisit
   :custom
   (dirvish-attributes
            '(vc-state subtree-state all-the-icons collapse git-msg file-size))
-  ;; The switches below are GNU ls flags; BSDs ship GNU ls as gls.
-  (insert-directory-program (or (executable-find "gls") "ls"))
   (dired-listing-switches
         "-l --almost-all --human-readable --group-directories-first --no-group")
   (dirvish-default-layout '(0 0 0.4))
