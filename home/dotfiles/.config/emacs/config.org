@@ -2,6 +2,7 @@
 Place customization variables outside of ~init.el~ for writability
 (This is the only non-deterministic part of this configuration)
 #+begin_src emacs-lisp
+;; -*- lexical-binding: t; -*-
 (setq custom-file (concat user-emacs-directory "custom.el"))
 (load custom-file 'noerror)
 #+end_src
