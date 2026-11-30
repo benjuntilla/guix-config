@@ -1,0 +1,6 @@
+# runtime state and secrets — never tracked
+auth.json
+mcp-auth.json
+models-store.json
+sessions/
+*.log

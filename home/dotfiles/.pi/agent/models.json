@@ -1,0 +1,90 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "voyager": {
+      "baseUrl": "http://127.0.0.1:18431/v1",
+      "api": "openai-completions",
+      "apiKey": "$VOYAGER_API_KEY",
+      "models": [
+        {
+          "id": "kimi-k3-1-pro",
+          "contextWindow": 262144,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          }
+        },
+        {
+          "id": "glm-5-3",
+          "contextWindow": 131072,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          }
+        },
+        {
+          "id": "deepseek-v4-1-flash",
+          "contextWindow": 262144,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          }
+        },
+        {
+          "id": "qwen3-coder-next",
+          "contextWindow": 262144,
+          "maxTokens": 32000
+        },
+        {
+          "id": "minimax-m3",
+          "contextWindow": 131072,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          }
+        }
+      ]
+    },
+    "cloudflare": {
+      "baseUrl": "https://gateway.ai.cloudflare.com/v1/3d275686d20e190931adbada39b35957/soda/workers-ai/v1",
+      "api": "openai-completions",
+      "apiKey": "$CF_WORKERS_AI_TOKEN",
+      "models": [
+        {
+          "id": "@cf/zai-org/glm-5.3",
+          "name": "GLM 5.3 (Cloudflare)",
+          "contextWindow": 1048576,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          }
+        },
+        {
+          "id": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+          "name": "DeepSeek V4.1 Flash (Cloudflare)",
+          "contextWindow": 1048576,
+          "maxTokens": 32000,
+          "reasoning": true,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "openai"
+          },
+          "input": [
+            "text",
+            "image"
+          ]
+        }
+      ]
+    }
+  }
+}

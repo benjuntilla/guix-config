@@ -1,0 +1,20 @@
+{
+  "chain": [
+    { "provider": "anthropic", "modelPattern": "claude-*" },
+    { "provider": "openai-codex", "modelPattern": "gpt-*" },
+    { "provider": "antigravity-acp", "modelPattern": "gemini-*" },
+    { "provider": "antigravity-acp", "modelPattern": "*claude*" },
+    { "provider": "opencode", "modelPattern": "*" },
+    { "provider": "cursor-acp", "model": "grok-4.7" },
+    { "provider": "github-copilot", "modelPattern": "*" }
+  ],
+  "exclude": [],
+  "cooldownSeconds": 300,
+  "quota": {
+    "enabled": true,
+    "cacheSeconds": 60,
+    "timeoutMs": 2500,
+    "overrides": {}
+  },
+  "log": "~/.pi/agent/multipass-router.log"
+}
