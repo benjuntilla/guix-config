@@ -1,4 +1,4 @@
-// Passive lead-TUI footer for native pi-subagents schedules.
+// Passive lead-TUI status widget for native pi-subagents schedules.
 // Reads bounded schedule.json metadata. Does not arm, fire, or migrate anything.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -6,13 +6,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export const LEAD_SESSION = "01a225e9-aa32-7460-8ec8-f33369faf48f";
-export const STATUS_KEY = "sentry-schedules";
+export const STATUS_KEY = "schedules";
 export const WIDGET_KEY = STATUS_KEY;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_SCHEDULES = 64;
 const MAX_WIDGET_ROWS = 10;
-const HEARTBEAT_IDS = new Set(["heartbeat", "sentry-heartbeat"]);
-const HEARTBEAT_NAMES = new Set(["heartbeat", "sentry-heartbeat", "sentry heartbeat"]);
 const LABEL_OVERRIDES: Record<string, string> = {
   "player-ship-hourly": "hourly ship check",
 };
@@ -252,12 +250,6 @@ function sessionFileKey(value: string | undefined): string | undefined {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-export function isLegacyHeartbeat(record: Pick<ScheduleRecord, "id" | "name">): boolean {
-  const id = record.id.trim().toLowerCase();
-  const name = record.name.trim().toLowerCase().replace(/\s+/g, " ");
-  return HEARTBEAT_IDS.has(id) || HEARTBEAT_NAMES.has(name);
-}
-
 export function appliesToSession(
   record: Pick<ScheduleRecord, "sessionOnly" | "ownerSessionFile">,
   sessionFile?: string,
@@ -377,7 +369,6 @@ export function footerPresentation(
 
   const applicable: ScheduleRecord[] = [];
   for (const record of input.records ?? []) {
-    if (isLegacyHeartbeat(record)) continue;
     if (!appliesToSession(record, input.sessionFile)) continue;
     applicable.push(record);
   }

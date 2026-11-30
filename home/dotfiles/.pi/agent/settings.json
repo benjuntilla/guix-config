@@ -5,10 +5,10 @@
   "defaultModel": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
   "defaultThinkingLevel": "high",
   "extensions": [
-    "+extensions/schedule-footer.ts",
+    "+extensions/schedule-status.ts",
     "+extensions/discord-inbound.ts",
     "+extensions/reload-runtime.ts",
-    "+extensions/scheduled-messages.ts",
+    "+extensions/schedule-transcript.ts",
     "+extensions/multipass-router.ts"
   ],
   "subagents": {
