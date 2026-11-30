@@ -11,6 +11,7 @@ export const WIDGET_KEY = STATUS_KEY;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_SCHEDULES = 64;
 const MAX_WIDGET_ROWS = 10;
+const STATUS_RESERVE = 14; // columns kept free for the status text
 const LABEL_OVERRIDES: Record<string, string> = {
   "player-ship-hourly": "hourly ship check",
 };
@@ -50,10 +51,10 @@ export interface ReadScheduleRecordsResult {
   error?: boolean;
 }
 
-export type FooterAvailability = "ok" | "disabled" | "unavailable";
+export type StatusAvailability = "ok" | "disabled" | "unavailable";
 
-export interface FooterInput {
-  availability?: FooterAvailability;
+export interface StatusInput {
+  availability?: StatusAvailability;
   records?: readonly ScheduleRecord[];
   unknown?: number;
   sessionFile?: string;
@@ -61,18 +62,18 @@ export interface FooterInput {
   missing?: boolean;
 }
 
-export interface FooterFormatOptions {
+export interface StatusFormatOptions {
   timeZone?: string;
   width?: number;
 }
 
-export interface FooterPresentation {
+export interface StatusPresentation {
   statusText: string | undefined;
   widgetLines: string[] | undefined;
   fullText: string;
 }
 
-export interface LoadFooterInputOptions {
+export interface LoadStatusInputOptions {
   cwd: string;
   sessionFile?: string;
   fs: ScheduleFs;
@@ -103,20 +104,20 @@ export type ScheduleWatchFn = (dir: string, onChange: () => void) => ScheduleWat
 
 export type ScheduleTimerFn = (fn: () => void) => () => void;
 
-export interface FooterStdout {
+export interface StatusStdout {
   columns?: number;
   on?(event: "resize", listener: () => void): unknown;
   off?(event: "resize", listener: () => void): unknown;
   removeListener?(event: "resize", listener: () => void): unknown;
 }
 
-export interface FooterWidgetOptions {
+export interface StatusWidgetOptions {
   placement?: "aboveEditor" | "belowEditor";
 }
 
 export interface PiUiContext {
   setStatus?(key: string, text: string | undefined): void;
-  setWidget?(key: string, content: string[] | undefined, options?: FooterWidgetOptions): void;
+  setWidget?(key: string, content: string[] | undefined, options?: StatusWidgetOptions): void;
 }
 
 export interface PiSessionManager {
@@ -145,7 +146,7 @@ export interface PiExtensionAPI {
   on(event: "tool_execution_end", handler: (event: PiToolExecutionEndEvent, ctx?: PiExtensionContext) => void): (() => void) | void;
 }
 
-export interface InstallScheduleFooterDeps {
+export interface InstallScheduleStatusDeps {
   fs?: ScheduleFs;
   watch?: ScheduleWatchFn;
   env?: NodeJS.ProcessEnv;
@@ -154,7 +155,7 @@ export interface InstallScheduleFooterDeps {
   timeZone?: string;
   setTimer?: ScheduleTimerFn;
   width?: number | (() => number | undefined);
-  stdout?: FooterStdout;
+  stdout?: StatusStdout;
 }
 
 export function schedulerConfigPath(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
@@ -350,12 +351,12 @@ function packWidgetRows(rows: string[]): string[] {
   return [...rows.slice(0, MAX_WIDGET_ROWS - 1), rows.slice(MAX_WIDGET_ROWS - 1).join("\n")];
 }
 
-export function footerPresentation(
-  input: FooterInput | null | undefined,
-  options: FooterFormatOptions = {},
-): FooterPresentation {
+export function statusPresentation(
+  input: StatusInput | null | undefined,
+  options: StatusFormatOptions = {},
+): StatusPresentation {
   const width = typeof options.width === "number" && Number.isFinite(options.width) ? options.width : undefined;
-  const emptyState = (message: string): FooterPresentation => {
+  const emptyState = (message: string): StatusPresentation => {
     const overflows = width !== undefined && message.length > width;
     return {
       statusText: overflows ? undefined : message,
@@ -403,8 +404,8 @@ export function footerPresentation(
   };
 }
 
-export function footerText(input: FooterInput | null | undefined, options: FooterFormatOptions = {}): string {
-  return footerPresentation(input, options).fullText;
+export function statusLine(input: StatusInput | null | undefined, options: StatusFormatOptions = {}): string {
+  return statusPresentation(input, options).fullText;
 }
 
 function inside(root: string, file: string): boolean {
@@ -457,7 +458,7 @@ export function readScheduleRecords(fsImpl: ScheduleFs, storeDir: string): ReadS
   return { records, unknown };
 }
 
-export function loadFooterInput(options: LoadFooterInputOptions): FooterInput {
+export function loadStatusInput(options: LoadStatusInputOptions): StatusInput {
   const fsImpl = options.fs;
   const config = readSchedulerConfig(fsImpl, options.configPath, options.home);
   if (!config.ok) return { availability: "unavailable", records: [], unknown: 0 };
@@ -478,21 +479,21 @@ export function loadFooterInput(options: LoadFooterInputOptions): FooterInput {
 }
 
 export function previewProject(options: PreviewProjectOptions): string {
-  const input = loadFooterInput({
+  const input = loadStatusInput({
     cwd: options.cwd,
     sessionFile: options.sessionFile,
     fs: options.fs ?? fs,
     configPath: options.configPath ?? schedulerConfigPath(),
     home: options.home,
   });
-  return footerText(input, { timeZone: options.timeZone, width: options.width });
+  return statusLine(input, { timeZone: options.timeZone, width: options.width });
 }
 
 function safeStatus(ctx: PiExtensionContext | undefined, text: string | undefined): void {
   try {
     ctx?.ui?.setStatus?.(STATUS_KEY, text);
   } catch {
-    // The footer is passive. A closed UI must not surface into the session.
+    // The widget is passive. A closed UI must not surface into the session.
   }
 }
 
@@ -501,7 +502,7 @@ function safeWidget(ctx: PiExtensionContext | undefined, lines: string[] | undef
     if (lines === undefined) ctx?.ui?.setWidget?.(WIDGET_KEY, undefined);
     else ctx?.ui?.setWidget?.(WIDGET_KEY, lines, { placement: "belowEditor" });
   } catch {
-    // The footer is passive. A closed UI must not surface into the session.
+    // The widget is passive. A closed UI must not surface into the session.
   }
 }
 
@@ -510,7 +511,7 @@ function clearUi(ctx: PiExtensionContext | undefined): void {
   safeWidget(ctx, undefined);
 }
 
-function applyPresentation(ctx: PiExtensionContext | undefined, presentation: FooterPresentation): void {
+function applyPresentation(ctx: PiExtensionContext | undefined, presentation: StatusPresentation): void {
   if (presentation.widgetLines && typeof ctx?.ui?.setWidget === "function") {
     safeStatus(ctx, undefined);
     safeWidget(ctx, presentation.widgetLines);
@@ -536,12 +537,12 @@ export function isLeadTui(ctx?: LeadTuiContext | null, env: NodeJS.ProcessEnv = 
   return ctx.sessionManager?.getSessionId?.() === LEAD_SESSION;
 }
 
-interface ActiveFooterBinding {
+interface ActiveStatusBinding {
   refresh(): void;
   dispose(): void;
 }
 
-export function installScheduleFooter(pi: PiExtensionAPI, deps: InstallScheduleFooterDeps = {}): () => void {
+export function installScheduleStatus(pi: PiExtensionAPI, deps: InstallScheduleStatusDeps = {}): () => void {
   const fsImpl = deps.fs ?? fs;
   const watchImpl = deps.watch ?? defaultWatch;
   const env = deps.env ?? process.env;
@@ -555,21 +556,21 @@ export function installScheduleFooter(pi: PiExtensionAPI, deps: InstallScheduleF
       timer.unref?.();
       return () => clearTimeout(timer);
     });
-  let active: ActiveFooterBinding | null = null;
+  let active: ActiveStatusBinding | null = null;
 
-  function bind(ctx: PiExtensionContext): ActiveFooterBinding {
+  function bind(ctx: PiExtensionContext): ActiveStatusBinding {
     let closed = false;
     let watcher: ScheduleWatcher | undefined;
     let cancelTimer: () => void = () => {};
     const width = (): number | undefined => (typeof deps.width === "function" ? deps.width() : deps.width);
-    const stdout: FooterStdout | undefined = deps.stdout ?? process.stdout;
+    const stdout: StatusStdout | undefined = deps.stdout ?? process.stdout;
     const onResize = (): void => refresh();
     if (typeof deps.width === "function" && stdout?.on) stdout.on("resize", onResize);
     const refresh = (): void => {
       if (closed) return;
-      let input: FooterInput;
+      let input: StatusInput;
       try {
-        input = loadFooterInput({
+        input = loadStatusInput({
           cwd: ctx.cwd,
           sessionFile: ctx.sessionManager.getSessionFile?.(),
           fs: fsImpl,
@@ -579,7 +580,7 @@ export function installScheduleFooter(pi: PiExtensionAPI, deps: InstallScheduleF
       } catch {
         input = { availability: "unavailable" };
       }
-      applyPresentation(ctx, footerPresentation(input, { timeZone, width: width() }));
+      applyPresentation(ctx, statusPresentation(input, { timeZone, width: width() }));
       if (closed || input.availability === "disabled" || input.availability === "unavailable" || !input.storeDir || input.missing) return;
       if (watcher) return;
       try {
@@ -642,12 +643,12 @@ export function installScheduleFooter(pi: PiExtensionAPI, deps: InstallScheduleF
   };
 }
 
-export function terminalSlotWidth(stdout: Pick<FooterStdout, "columns"> | undefined = process.stdout): number | undefined {
+export function terminalSlotWidth(stdout: Pick<StatusStdout, "columns"> | undefined = process.stdout): number | undefined {
   const columns = stdout?.columns;
   if (typeof columns !== "number" || !Number.isInteger(columns) || columns <= 0) return undefined;
-  return Math.max(0, columns - "heartbeat 60m ".length);
+  return Math.max(0, columns - STATUS_RESERVE);
 }
 
-export default function scheduleFooterExtension(pi: PiExtensionAPI): void {
-  installScheduleFooter(pi, { width: () => terminalSlotWidth() });
+export default function scheduleStatusExtension(pi: PiExtensionAPI): void {
+  installScheduleStatus(pi, { width: () => terminalSlotWidth() });
 }
