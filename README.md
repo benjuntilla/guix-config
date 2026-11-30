@@ -10,6 +10,9 @@ streamline this process.
   tutorial](https://systemcrafters.net/craft-your-system-with-guix/full-system-install/)
   - Stop before the "Saving your configuration" section
 - Log into the new installation, and clone this repository
+- Clone the Rex add-ons to `~/src/rex-addons` (optional; `rex/init.lua`
+  loads them when present):
+  `git clone git@github.com:benjuntilla/rex-addons.git ~/src/rex-addons`
 - Copy a system definition in `./systems` that you want to base your
   new system off of into `./systems/$SYSTEM_NAME.scm` (new
   definition), and open `/etc/config.scm` (old definition)

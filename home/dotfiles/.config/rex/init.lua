@@ -1,6 +1,14 @@
--- Aquarium (Ctrl+Cmd+A) and Grab (Ctrl+Cmd+G) live in ~/src/rex-addons.
-REX_ADDONS = "/Users/benjuntilla/src/rex-addons"
-dofile(REX_ADDONS .. "/init.lua")
+-- rex-addons: https://github.com/benjuntilla/rex-addons
+-- Clone it to ~/src/rex-addons, or set REX_ADDONS to where it lives.
+do
+  local root = os.getenv("REX_ADDONS") or ((os.getenv("HOME") or "") .. "/src/rex-addons")
+  local f = io.open(root .. "/init.lua", "r")
+  if f then
+    f:close()
+    REX_ADDONS = root
+    dofile(root .. "/init.lua")
+  end
+end
 
 -- Pick a project in ~/src and cd into it. Ctrl+O is bound in config.fish
 -- (__rex_cd_project), so only the fish prompt takes the key.

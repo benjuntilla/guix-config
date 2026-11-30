@@ -57,5 +57,8 @@
     "{\"source\":\"npm:@narumitw/pi-goal@0.55.11\",\"scope\":\"user\"}": "0.55.11",
     "{\"source\":\"npm:pi-cursor-acp-provider@0.1.4\",\"scope\":\"user\"}": "0.1.4",
     "{\"source\":\"npm:@gotgenes/pi-anthropic-auth\",\"scope\":\"user\"}": "3.7.0"
+  },
+  "warnings": {
+    "anthropicExtraUsage": false
   }
 }
