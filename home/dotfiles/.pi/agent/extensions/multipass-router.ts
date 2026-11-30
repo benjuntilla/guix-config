@@ -357,7 +357,15 @@ function findParentSessionFile(sessionId: string): string | undefined {
 }
 
 /** Determine which provider the root session is on, without trusting child-side PI_MODEL. */
-export function detectOrchestrator(config: MultipassRouterConfig): OrchestratorIdentity | undefined {
+/**
+ * `parentSessionFile` is the routing session's own header field `parentSession`. pi-subagents sets it for every
+ * child, and it is the only parent pointer a foreground child has: it runs in the parent's process, so
+ * PI_SUBAGENT_PARENT_SESSION is never set for it and detection would fall back to the settings default.
+ */
+export function detectOrchestrator(
+	config: MultipassRouterConfig,
+	parentSessionFile?: string,
+): OrchestratorIdentity | undefined {
 	const envValue = process.env.MULTIPASS_ROUTER_ORCHESTRATOR?.trim();
 	if (envValue) {
 		const slash = envValue.indexOf("/");
@@ -370,8 +378,9 @@ export function detectOrchestrator(config: MultipassRouterConfig): OrchestratorI
 		return { ...config.orchestrator, provider: config.orchestrator.provider, source: "config" };
 	}
 	const parentSession = process.env.PI_SUBAGENT_PARENT_SESSION?.trim();
-	if (parentSession) {
-		const file = findParentSessionFile(parentSession);
+	const fromHeader = parentSessionFile && existsSync(parentSessionFile) ? parentSessionFile : undefined;
+	if (fromHeader || parentSession) {
+		const file = fromHeader ?? findParentSessionFile(parentSession!);
 		if (file) {
 			try {
 				const found =
@@ -1268,7 +1277,7 @@ export default function (pi: ExtensionAPI): void {
 
 			try {
 				const envExclude = process.env.MULTIPASS_ROUTER_EXCLUDE;
-				const orchestrator = config.excludeOrchestratorProvider ? detectOrchestrator(config) : undefined;
+				const orchestrator = config.excludeOrchestratorProvider ? detectOrchestrator(config, ctx.sessionManager.getHeader()?.parentSession) : undefined;
 				const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
 				const excludes = withOrchestratorExclude(
 					config,
@@ -1335,7 +1344,7 @@ export default function (pi: ExtensionAPI): void {
 				const excludes = withOrchestratorExclude(
 					config,
 					parseExcludeList(config.exclude, process.env.MULTIPASS_ROUTER_EXCLUDE),
-					config.excludeOrchestratorProvider ? detectOrchestrator(config) : undefined,
+					config.excludeOrchestratorProvider ? detectOrchestrator(config, ctx.sessionManager.getHeader()?.parentSession) : undefined,
 					usableAvailable,
 				);
 				if (
