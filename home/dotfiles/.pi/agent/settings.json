@@ -13,7 +13,24 @@
   ],
   "subagents": {
     "defaultModel": "multipass/auto",
-    "defaultInheritGlobalContext": true
+    "defaultInheritGlobalContext": true,
+    "defaultThinking": "medium",
+    "modelScope": {
+      "enforce": true,
+      "strict": true,
+      "allow": [
+        "multipass/*",
+        "cloudflare-ai-gateway/*",
+        "cloudflare-workers-ai/*",
+        "anthropic/*",
+        "openai-codex/*",
+        "antigravity-acp/*",
+        "opencode-go/*",
+        "github-copilot/*",
+        "github-copilot-auto/*",
+        "cursor-acp/*"
+      ]
+    }
   },
   "packages": [
     "npm:pi-subagents@0.90.0",

@@ -1,12 +1,42 @@
 {
   "chain": [
-    { "provider": "antigravity-acp", "modelPattern": "gemini-*" },
-    { "provider": "opencode-go", "model": "hy4-flash-free" },
-    { "provider": "cursor-acp", "model": "grok-4.7" },
-    { "provider": "github-copilot", "modelPattern": "*" }
+    {
+      "provider": "cloudflare-ai-gateway",
+      "modelPattern": "*deepseek-v4.1-flash*"
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "provider": "openai-codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "provider": "antigravity-acp",
+      "modelPattern": "gemini-*"
+    },
+    {
+      "provider": "antigravity-acp",
+      "modelPattern": "*claude*"
+    },
+    {
+      "provider": "opencode-go",
+      "model": "kimi-k3.1-pro"
+    },
+    {
+      "provider": "cursor-acp",
+      "model": "grok-4.7"
+    },
+    {
+      "provider": "github-copilot",
+      "modelPattern": "*"
+    }
   ],
-  "exclude": ["opencode", "opencode-go/hy4", "opencode-go/hy4-preview"],
-  "excludeOrchestratorProvider": true,
+  "exclude": [
+    "cloudflare-workers-ai",
+    "opencode"
+  ],
   "cooldownSeconds": 300,
   "quota": {
     "enabled": true,
@@ -14,6 +44,6 @@
     "timeoutMs": 2500,
     "overrides": {}
   },
-  "log": "~/.pi/agent/multipass-router.log"
+  "log": "~/.pi/agent/multipass-router.log",
+  "excludeOrchestratorProvider": true
 }
-
