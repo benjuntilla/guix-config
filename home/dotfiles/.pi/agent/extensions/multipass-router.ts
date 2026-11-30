@@ -316,14 +316,39 @@ function readSessionTail(path: string, bytes = 512 * 1024): string {
 	}
 }
 
+/** The session's first bytes. A session started with --model records its model in
+ * an early model_change line, which a tail read misses once the file grows past
+ * the window: that made a long lead session look like the settings default. */
+function readSessionHead(path: string, bytes = 512 * 1024): string {
+	const fd = openSync(path, "r");
+	try {
+		const size = fstatSync(fd).size;
+		const length = Math.min(size, bytes);
+		const buffer = Buffer.alloc(length);
+		readSync(fd, buffer, 0, length, 0);
+		return buffer.toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
 function findParentSessionFile(sessionId: string): string | undefined {
 	const root = join(resolveAgentDir(), "sessions");
 	if (!existsSync(root)) return undefined;
 	try {
 		for (const group of readdirSync(root, { withFileTypes: true })) {
 			if (!group.isDirectory()) continue;
-			const candidate = join(root, group.name, `${sessionId}.jsonl`);
+			const dir = join(root, group.name);
+			const candidate = join(dir, `${sessionId}.jsonl`);
 			if (existsSync(candidate)) return candidate;
+			// Sessions are named <timestamp>_<id>.jsonl, so an exact-id lookup misses.
+			try {
+				for (const file of readdirSync(dir)) {
+					if (file.endsWith(`_${sessionId}.jsonl`)) return join(dir, file);
+				}
+			} catch {
+				// Best-effort: a group that cannot be listed is skipped.
+			}
 		}
 	} catch {
 		return undefined;
@@ -349,7 +374,9 @@ export function detectOrchestrator(config: MultipassRouterConfig): OrchestratorI
 		const file = findParentSessionFile(parentSession);
 		if (file) {
 			try {
-				const found = parseOrchestratorFromSessionTail(readSessionTail(file));
+				const found =
+					parseOrchestratorFromSessionTail(readSessionTail(file)) ??
+					parseOrchestratorFromSessionTail(readSessionHead(file));
 				if (found) return found;
 			} catch {
 				// Best-effort only: never fail routing on a filesystem read.
