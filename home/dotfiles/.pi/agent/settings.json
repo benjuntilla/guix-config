@@ -1,8 +1,8 @@
 {
   "lastChangelogVersion": "1.6.1",
   "theme": "system",
-  "defaultProvider": "cloudflare",
-  "defaultModel": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "defaultProvider": "cloudflare-ai-gateway",
+  "defaultModel": "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
   "defaultThinkingLevel": "high",
   "extensions": [
     "+extensions/schedule-status.ts",
@@ -12,13 +12,12 @@
     "+extensions/multipass-router.ts"
   ],
   "subagents": {
-    "defaultModel": "antigravity-acp/gemini-4-hydrogen",
+    "defaultModel": "multipass/auto",
     "defaultInheritGlobalContext": true
   },
   "packages": [
     "npm:pi-subagents@0.90.0",
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "npm:pi-cursor-acp-provider@0.1.4",
     "npm:pi-antigravity-acp-provider@0.1.23",
     "npm:context-mode@2.2.4",
     "npm:pi-github-copilot-auto@0.5.0",
@@ -26,7 +25,8 @@
     "npm:pi-multi-pass@1.14.0",
     "npm:@sting8k/pi-vcc@0.12.1",
     "npm:@narumitw/pi-goal@0.55.11",
-    "npm:@opencode/console@0.1.16"
+    "npm:@opencode/console@0.1.16",
+    "npm:pi-cursor-acp-provider@0.1.4"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
@@ -34,10 +34,10 @@
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-subagents@0.90.0\",\"scope\":\"user\"}": "0.90.0",
     "{\"source\":\"npm:@howaboua/pi-ask@0.0.23\",\"scope\":\"user\"}": "0.0.23",
-    "{\"source\":\"npm:pi-cursor-acp-provider@0.1.4\",\"scope\":\"user\"}": "0.1.4",
     "{\"source\":\"npm:pi-github-copilot-auto@0.5.0\",\"scope\":\"user\"}": "0.5.0",
     "{\"source\":\"npm:pi-memory@0.4.2\",\"scope\":\"user\"}": "0.4.2",
     "{\"source\":\"npm:@sting8k/pi-vcc@0.12.1\",\"scope\":\"user\"}": "0.12.1",
-    "{\"source\":\"npm:@narumitw/pi-goal@0.55.11\",\"scope\":\"user\"}": "0.55.11"
+    "{\"source\":\"npm:@narumitw/pi-goal@0.55.11\",\"scope\":\"user\"}": "0.55.11",
+    "{\"source\":\"npm:pi-cursor-acp-provider@0.1.4\",\"scope\":\"user\"}": "0.1.4"
   }
 }
