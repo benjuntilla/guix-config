@@ -44,6 +44,9 @@ The codebase is organized into two main areas:
   - Terminal emulators (Ghostty, Wezterm)
   - Window managers (Niri)
   - Various applications (Rofi, Dunst, Zathura, etc.)
+  - Pi agent config under `.pi/agent/` (settings, models, extensions,
+    agents); secrets, sessions, logs and the generated model catalog are
+    ignored via `.pi/agent/.gitignore`
 
 ### Package Management
 
