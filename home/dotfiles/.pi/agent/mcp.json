@@ -6,6 +6,9 @@
         "-c",
         "exec bun run --cwd \"$HOME/src/brainrot/tools/discord-channel\" --shell=bun --silent start"
       ]
+    },
+    "composio": {
+      "url": "https://connect.composio.dev/mcp"
     }
   }
 }
