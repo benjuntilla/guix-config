@@ -27,7 +27,6 @@
         "antigravity-acp/*",
         "opencode-go/*",
         "github-copilot/*",
-        "github-copilot-auto/*",
         "cursor-acp/*"
       ]
     }
