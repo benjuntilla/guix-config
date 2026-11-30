@@ -6,7 +6,18 @@
  * cooling down rate-limited models.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+	appendFileSync,
+	closeSync,
+	existsSync,
+	fstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -43,6 +54,10 @@ export interface QuotaSettings {
 export interface MultipassRouterConfig {
 	chain: ChainEntry[];
 	exclude: string[];
+	/** Exclude the provider of the root/orchestrator session by default. */
+	excludeOrchestratorProvider: boolean;
+	/** Explicit override; avoids filesystem detection when provided. */
+	orchestrator?: { provider?: string; model?: string };
 	cooldownSeconds: number;
 	quota: QuotaSettings;
 	log: string | false;
@@ -60,15 +75,15 @@ export interface MultipassRouteState {
 
 export const DEFAULT_CONFIG: MultipassRouterConfig = {
 	chain: [
-		{ provider: "anthropic", modelPattern: "claude-*" },
-		{ provider: "openai-codex", modelPattern: "gpt-*" },
-		{ provider: "antigravity-acp", modelPattern: "gemini-*" },
-		{ provider: "antigravity-acp", modelPattern: "*claude*" },
-		{ provider: "opencode", modelPattern: "*" },
+		{ provider: "anthropic", model: "claude-fable-5-2" },
+		{ provider: "openai-codex", model: "gpt-6.2-sol" },
+		{ provider: "antigravity-acp", model: "gemini-4-hydrogen" },
+		{ provider: "opencode-go", model: "hy4-flash-free" },
 		{ provider: "cursor-acp", model: "grok-4.7" },
-		{ provider: "github-copilot", modelPattern: "*" },
+		{ provider: "cloudflare-ai-gateway", model: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
 	],
-	exclude: [],
+	exclude: ["opencode"],
+	excludeOrchestratorProvider: true,
 	cooldownSeconds: 300,
 	quota: {
 		enabled: true,
@@ -89,6 +104,11 @@ export const RATE_LIMIT_PATTERNS: readonly RegExp[] = [
 	/capacity/i,
 	/429/,
 	/quota/i,
+	// Entitlement refusals: xAI answers 402 "out of credits or need a Grok subscription".
+	/\b402\b/,
+	/payment required/i,
+	/spending.?limit/i,
+	/out of credits/i,
 ];
 
 const VIRTUAL_PROVIDER = "multipass";
@@ -169,6 +189,59 @@ export function isRateLimitError(errorMessage: string | undefined): boolean {
 	return RATE_LIMIT_PATTERNS.some((pattern) => pattern.test(errorMessage));
 }
 
+/**
+ * Cross-session provider health, written from `agent_end` and read by `route()`.
+ *
+ * Some providers refuse to be retried: pi-antigravity-acp throws "Antigravity quota
+ * exceeded" precisely so Pi's `isRetryableAssistantError` says no, which also means
+ * `route()` is never re-entered with `failed` and the router cannot cool that model
+ * down the normal way. Recording the failure here lets the *next* request skip it.
+ */
+export const HEALTH_FILE = "multipass-router-health.json";
+
+function healthFilePath(): string {
+	return join(resolveAgentDir(), HEALTH_FILE);
+}
+
+export function readHealthCooldowns(nowMs = Date.now()): Record<string, number> {
+	try {
+		const raw = JSON.parse(readFileSync(healthFilePath(), "utf8")) as Record<string, unknown>;
+		const active: Record<string, number> = {};
+		for (const [key, value] of Object.entries(raw)) {
+			if (typeof value === "number" && Number.isFinite(value) && value > nowMs) active[key] = value;
+		}
+		return active;
+	} catch {
+		return {};
+	}
+}
+
+/** A provider-supplied `Resets at <ISO>` beats the configured cooldown. */
+export function resetFromMessage(errorMessage: string | undefined): number | undefined {
+	const match = /resets? at ([0-9T:.+-]+Z)/iu.exec(errorMessage ?? "");
+	if (!match?.[1]) return undefined;
+	const parsed = Date.parse(match[1]);
+	return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export function recordHealthCooldown(
+	key: string,
+	errorMessage: string | undefined,
+	cooldownSeconds: number,
+	nowMs = Date.now(),
+): number | undefined {
+	const reset = resetFromMessage(errorMessage);
+	const until = reset !== undefined && reset > nowMs ? reset : nowMs + Math.max(0, cooldownSeconds) * 1000;
+	if (until <= nowMs) return undefined;
+	try {
+		const next = { ...readHealthCooldowns(nowMs), [key]: until };
+		writeFileSync(healthFilePath(), `${JSON.stringify(next, null, 2)}\n`);
+	} catch {
+		return undefined;
+	}
+	return until;
+}
+
 export function matchesPattern(value: string, pattern: string): boolean {
 	const escaped = pattern
 		.trim()
@@ -192,6 +265,143 @@ export function parseExcludeList(
 		.filter(Boolean);
 	const merged = [...configExclude.map((s) => s.trim()).filter(Boolean), ...fromEnv];
 	return [...new Set(merged)];
+}
+
+export interface OrchestratorIdentity {
+	provider: string;
+	model?: string;
+	source: string;
+}
+
+/** Read only the last model_change entry; never expose the parent conversation itself. */
+export function parseOrchestratorFromSessionTail(tail: string): OrchestratorIdentity | undefined {
+	const lines = tail.split(/\r?\n/);
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i]?.trim();
+		if (!line || !line.includes('"model_change"')) continue;
+		try {
+			const entry = JSON.parse(line) as {
+				type?: string;
+				provider?: unknown;
+				modelId?: unknown;
+			};
+			if (
+				entry.type === "model_change" &&
+				typeof entry.provider === "string" &&
+				entry.provider.trim().length > 0
+			) {
+				return {
+					provider: entry.provider.trim(),
+					model: typeof entry.modelId === "string" ? entry.modelId.trim() : undefined,
+					source: "parent-session",
+				};
+			}
+		} catch {
+			// Older/partial entries are ignored; keep scanning backwards.
+		}
+	}
+	return undefined;
+}
+
+function readSessionTail(path: string, bytes = 512 * 1024): string {
+	const fd = openSync(path, "r");
+	try {
+		const size = fstatSync(fd).size;
+		const length = Math.min(size, bytes);
+		const buffer = Buffer.alloc(length);
+		readSync(fd, buffer, 0, length, size - length);
+		return buffer.toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function findParentSessionFile(sessionId: string): string | undefined {
+	const root = join(resolveAgentDir(), "sessions");
+	if (!existsSync(root)) return undefined;
+	try {
+		for (const group of readdirSync(root, { withFileTypes: true })) {
+			if (!group.isDirectory()) continue;
+			const candidate = join(root, group.name, `${sessionId}.jsonl`);
+			if (existsSync(candidate)) return candidate;
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
+/** Determine which provider the root session is on, without trusting child-side PI_MODEL. */
+export function detectOrchestrator(config: MultipassRouterConfig): OrchestratorIdentity | undefined {
+	const envValue = process.env.MULTIPASS_ROUTER_ORCHESTRATOR?.trim();
+	if (envValue) {
+		const slash = envValue.indexOf("/");
+		if (slash > 0) {
+			return { provider: envValue.slice(0, slash), model: envValue.slice(slash + 1), source: "env" };
+		}
+		return { provider: envValue, source: "env" };
+	}
+	if (config.orchestrator?.provider) {
+		return { ...config.orchestrator, provider: config.orchestrator.provider, source: "config" };
+	}
+	const parentSession = process.env.PI_SUBAGENT_PARENT_SESSION?.trim();
+	if (parentSession) {
+		const file = findParentSessionFile(parentSession);
+		if (file) {
+			try {
+				const found = parseOrchestratorFromSessionTail(readSessionTail(file));
+				if (found) return found;
+			} catch {
+				// Best-effort only: never fail routing on a filesystem read.
+			}
+		}
+	}
+	try {
+		const settings = JSON.parse(readFileSync(join(resolveAgentDir(), "settings.json"), "utf8")) as {
+			defaultProvider?: unknown;
+			defaultModel?: unknown;
+		};
+		const defaultModel = typeof settings.defaultModel === "string" ? settings.defaultModel : undefined;
+		const slash = defaultModel?.indexOf("/") ?? -1;
+		const provider =
+			typeof settings.defaultProvider === "string" && settings.defaultProvider.trim().length > 0
+				? settings.defaultProvider.trim()
+				: slash > 0
+					? defaultModel!.slice(0, slash)
+					: undefined;
+		if (provider) {
+			return {
+				provider,
+				model: slash > 0 ? defaultModel!.slice(slash + 1) : undefined,
+				source: "settings-default",
+			};
+		}
+	} catch {
+		// Best-effort.
+	}
+	return undefined;
+}
+
+export function withOrchestratorExclude(
+	config: MultipassRouterConfig,
+	excludes: readonly string[],
+	orchestrator: OrchestratorIdentity | undefined,
+	availableModels: readonly Model<Api>[] = [],
+): string[] {
+	if (
+		!config.excludeOrchestratorProvider ||
+		!orchestrator ||
+		orchestrator.provider === VIRTUAL_PROVIDER
+	) {
+		return [...excludes];
+	}
+	// If the lead itself is on a MultiPass alias (`anthropic-2`), exclude the
+	// whole base family, not just that one account.
+	const baseProvider = orchestrator.provider.replace(/-\d+$/u, "");
+	const aliases = availableModels
+		.filter((m) => providerMatchesChainEntry(m.provider, baseProvider))
+		.map((m) => m.provider);
+	return [...new Set([...excludes, baseProvider, ...aliases])];
 }
 
 export function isModelExcluded(
@@ -293,9 +503,28 @@ export function resolveConfig(raw?: Partial<MultipassRouterConfig> | null): Mult
 				? raw.log.trim()
 				: DEFAULT_CONFIG.log;
 
+	const orchestrator =
+		raw?.orchestrator && typeof raw.orchestrator === "object" && !Array.isArray(raw.orchestrator)
+			? {
+					provider:
+						typeof raw.orchestrator.provider === "string" && raw.orchestrator.provider.trim().length > 0
+							? raw.orchestrator.provider.trim()
+							: undefined,
+					model:
+						typeof raw.orchestrator.model === "string" && raw.orchestrator.model.trim().length > 0
+							? raw.orchestrator.model.trim()
+							: undefined,
+				}
+			: undefined;
+
 	return {
 		chain: chain.length > 0 ? chain : DEFAULT_CONFIG.chain,
 		exclude,
+		excludeOrchestratorProvider:
+			typeof raw?.excludeOrchestratorProvider === "boolean"
+				? raw.excludeOrchestratorProvider
+				: DEFAULT_CONFIG.excludeOrchestratorProvider,
+		orchestrator,
 		cooldownSeconds,
 		quota,
 		log,
@@ -356,6 +585,13 @@ function scorePatternMatch(model: Model<Api>): number {
 	return score;
 }
 
+export function providerMatchesChainEntry(provider: string, entryProvider: string): boolean {
+	if (provider === entryProvider) return true;
+	// MultiPass registers extra accounts as `<base-provider>-<index>` (for example
+	// `anthropic-2`). Match those aliases, but not unrelated names like `opencode-go`.
+	return /-\d+$/u.test(provider) && matchesPattern(provider, `${entryProvider}-*`);
+}
+
 export function resolveChainCandidates(
 	chain: readonly ChainEntry[],
 	availableModels: readonly Model<Api>[],
@@ -369,7 +605,7 @@ export function resolveChainCandidates(
 	for (const entry of chain) {
 		const providerModels = availableModels.filter(
 			(m) =>
-				m.provider === entry.provider &&
+				providerMatchesChainEntry(m.provider, entry.provider) &&
 				isChatCatalogModel(m) &&
 				(includeExcluded || !isModelExcluded(m, excludes)),
 		);
@@ -748,6 +984,8 @@ export interface RouteDecisionInput {
 	quotaByProvider?: ReadonlyMap<string, number | undefined>;
 	nextBranchQuota?: Record<string, QuotaSnapshotEntry>;
 	branchQuotaChanged?: boolean;
+	/** Model keys learned from past failures; see HEALTH_FILE. Soft: ignored if it would starve the chain. */
+	healthCooldowns?: Readonly<Record<string, number>>;
 	nowMs?: number;
 }
 
@@ -836,7 +1074,14 @@ export function selectMultipassRoute(input: RouteDecisionInput): ModelRoute<Mult
 	});
 
 	const quotaMap = input.quotaByProvider ?? new Map<string, number | undefined>();
-	const rankedCandidates = rankModelsByQuota(nonCooledCandidates, quotaMap);
+	const healthCooldowns = input.healthCooldowns ?? {};
+	const healthyCandidates = nonCooledCandidates.filter((m) => {
+		const expiresAt = healthCooldowns[modelKey(m)];
+		return typeof expiresAt !== "number" || expiresAt <= nowMs;
+	});
+	// Never starve the router: if every candidate is unhealthy, ignore the health hints.
+	const eligibleCandidates = healthyCandidates.length > 0 ? healthyCandidates : nonCooledCandidates;
+	const rankedCandidates = rankModelsByQuota(eligibleCandidates, quotaMap);
 
 	// Rule 5: Preserve `request.state` reference when nothing changed, unless `direct`.
 	const buildNextState = (): MultipassRouteState | undefined => {
@@ -906,6 +1151,32 @@ function writeRouteLog(
 }
 
 export default function (pi: ExtensionAPI): void {
+	// Learn provider exhaustion that Pi will not retry, so later requests route around it.
+	pi.on("agent_end", async (event) => {
+		const config = loadConfigFile();
+		const nowMs = Date.now();
+		for (const message of event.messages) {
+			const failed = message as { role?: string; provider?: string; model?: string; errorMessage?: string };
+			if (failed.role !== "assistant" || !failed.provider || !failed.model) continue;
+			if (!isRateLimitError(failed.errorMessage)) continue;
+			const until = recordHealthCooldown(
+				`${failed.provider}/${failed.model}`,
+				failed.errorMessage,
+				config.cooldownSeconds,
+				nowMs,
+			);
+			if (until !== undefined) {
+				writeRouteLog(config.log, {
+					ts: new Date(nowMs).toISOString(),
+					reason: "health",
+					skipped: `${failed.provider}/${failed.model}`,
+					skipUntil: new Date(until).toISOString(),
+					error: (failed.errorMessage ?? "").slice(0, 200),
+				});
+			}
+		}
+	});
+
 	pi.registerVirtualModel<MultipassRouteState>({
 		provider: VIRTUAL_PROVIDER,
 		id: VIRTUAL_ID,
@@ -936,8 +1207,16 @@ export default function (pi: ExtensionAPI): void {
 			const nowMs = Date.now();
 
 			try {
-				const excludes = parseExcludeList(config.exclude);
+				const envExclude = process.env.MULTIPASS_ROUTER_EXCLUDE;
+				const orchestrator = config.excludeOrchestratorProvider ? detectOrchestrator(config) : undefined;
 				const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
+				const excludes = withOrchestratorExclude(
+					config,
+					parseExcludeList(config.exclude, envExclude),
+					orchestrator,
+					usableAvailable,
+				);
+				const routeConfig = { ...config, exclude: excludes };
 				const chainCandidates = resolveChainCandidates(config.chain, usableAvailable, excludes);
 
 				// Probe quotas only when routing needs to rank candidates (skip on sticky continuation).
@@ -967,7 +1246,9 @@ export default function (pi: ExtensionAPI): void {
 					state: request.state,
 					availableModels: usableAvailable,
 					hasAuth,
-					config,
+					config: routeConfig,
+					envExclude,
+					healthCooldowns: readHealthCooldowns(nowMs),
 					quotaByProvider: probeResult.quotaByProvider,
 					nextBranchQuota: probeResult.nextBranchQuota,
 					branchQuotaChanged: probeResult.branchQuotaChanged,
@@ -981,6 +1262,8 @@ export default function (pi: ExtensionAPI): void {
 					routed: modelKey(route.model),
 					thinkingLevel: route.thinkingLevel,
 					cooldownCount: Object.keys(route.state?.cooldowns ?? {}).length,
+					orchestratorProvider: orchestrator?.provider,
+					orchestratorSource: orchestrator?.source,
 					quota: Object.fromEntries(probeResult.quotaByProvider.entries()),
 				});
 
@@ -988,8 +1271,13 @@ export default function (pi: ExtensionAPI): void {
 			} catch (err) {
 				// Rule 6 safety net: try previous, then first credentialed chain entry,
 				// before surfacing a single-line error.
-				const excludes = parseExcludeList(config.exclude);
 				const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
+				const excludes = withOrchestratorExclude(
+					config,
+					parseExcludeList(config.exclude, process.env.MULTIPASS_ROUTER_EXCLUDE),
+					config.excludeOrchestratorProvider ? detectOrchestrator(config) : undefined,
+					usableAvailable,
+				);
 				if (
 					isUsablePhysicalModel(request.previous?.model, hasAuth) &&
 					!isModelExcluded(request.previous.model, excludes)
