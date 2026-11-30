@@ -5,6 +5,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+/** A session that owns schedules is the lead; no session id is pinned here.
+ * The store already tags every sessionOnly schedule with its owner's session
+ * file, so "owns at least one" is the honest test and survives restarts and
+ * other machines. LEAD_SESSION stays as the documented default session id. */
 export const LEAD_SESSION = "01a225e9-aa32-7460-8ec8-f33369faf48f";
 export const STATUS_KEY = "schedules";
 export const WIDGET_KEY = STATUS_KEY;
@@ -610,9 +614,22 @@ export function installScheduleStatus(pi: PiExtensionAPI, deps: InstallScheduleS
     };
   }
 
+  /** True when this session is the owner of at least one schedule in the store,
+   * which is what makes a TUI the lead's TUI: it needs no pinned session id. */
+  function ownsSchedules(ctx: PiExtensionContext): boolean {
+    try {
+      const sessionFile = ctx.sessionManager.getSessionFile?.();
+      if (!sessionFile) return false;
+      const input = loadStatusInput({ cwd: ctx.cwd, sessionFile, fs: fsImpl, configPath, home });
+      return (input.records ?? []).some((record) => appliesToSession(record, sessionFile));
+    } catch {
+      return false;
+    }
+  }
+
   const offs = [
     pi.on("session_start", (_event, ctx) => {
-      if (!isLeadTui(ctx, env)) {
+      if (!isLeadTui(ctx, env) && !ownsSchedules(ctx)) {
         if (active) {
           active.dispose();
           active = null;
@@ -628,8 +645,14 @@ export function installScheduleStatus(pi: PiExtensionAPI, deps: InstallScheduleS
       active = null;
       clearUi(ctx);
     }),
-    pi.on("tool_execution_end", (event) => {
-      if (!active || event?.toolName !== "subagent") return;
+    pi.on("tool_execution_end", (event, ctx) => {
+      // A schedule created after session_start makes this session the lead's TUI
+      // without a restart, so bind here too when nothing is bound yet.
+      if (!active) {
+        if (ctx && ownsSchedules(ctx)) active = bind(ctx);
+        return;
+      }
+      if (event?.toolName !== "subagent") return;
       active.refresh();
     }),
   ];
