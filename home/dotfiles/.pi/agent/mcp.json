@@ -4,7 +4,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "exec bun run --cwd \"$HOME/src/brainrot/tools/discord-channel\" --shell=bun --silent start"
+        "exec bun run --cwd \"$HOME/src/guix-config/home/pi/discord-mcp\" --shell=bun --silent start"
       ]
     },
     "composio": {
