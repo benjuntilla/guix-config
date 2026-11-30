@@ -16,9 +16,9 @@ import {
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-const INBOX = "/Users/benjuntilla/src/brainrot/swarm/lead-pi/inbox.jsonl";
-const LEAD_SESSION = "01a225e9-aa32-7460-8ec8-f33369faf48f";
-const LEAD_CWD = "/Users/benjuntilla/src/brainrot/swarm/lead-pi";
+/** Resolved per session: the lead project is the one whose cwd ends in swarm/lead-pi, on any machine.
+ * DISCORD_INBOX wins when set, so it always matches the path .pi/mcp.json gives the channel server. */
+let INBOX = "";
 const attr = (v: unknown) => String(v).replace(/"/g, "'");
 
 function isLeadSession(ctx: ExtensionContext): boolean {
@@ -28,9 +28,13 @@ function isLeadSession(ctx: ExtensionContext): boolean {
     !process.env.PI_SUBAGENT_PARENT_SESSION &&
     !process.env.PI_SUBAGENT_RUNNER_PID &&
     typeof ctx.cwd === "string" &&
-    resolve(ctx.cwd) === LEAD_CWD &&
-    ctx.sessionManager?.getSessionId?.() === LEAD_SESSION
+    resolve(ctx.cwd).replace(/[\\/]+$/u, "").endsWith("/swarm/lead-pi")
   );
+}
+
+function leadInbox(ctx: ExtensionContext): string {
+  const fromEnv = process.env.DISCORD_INBOX?.trim();
+  return fromEnv ? fromEnv : resolve(ctx.cwd, "inbox.jsonl");
 }
 
 export default function (pi: ExtensionAPI) {
@@ -86,7 +90,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     stop();
+    INBOX = "";
     if (!isLeadSession(ctx)) return;
+    INBOX = leadInbox(ctx);
     if (!existsSync(INBOX)) writeFileSync(INBOX, "");
     offset = statSync(INBOX).size;
     const active = watch(INBOX, () => {
