@@ -14,12 +14,6 @@
     "timeoutMs": 2500,
     "overrides": {}
   },
-  "log": "~/.pi/agent/multipass-router.log",
-  "_comment": [
-    "JSON has no comments and multipass-router.ts parses this with JSON.parse + a silent catch that falls back to DEFAULT_CONFIG, so a // comment would disable this whole file. Notes go in this ignored key.",
-    "Removed 2026-11-30: { provider: antigravity-acp, modelPattern: *claude* } - antigravity-acp only exposes gemini-4-hydrogen and gemini-3.8-flash, so it matched nothing. Re-add it directly after the gemini-* entry if antigravity ever exposes Claude models.",
-    "Swapped 2026-11-30: custom models.json `cloudflare` provider -> native `cloudflare-workers-ai` (needs CLOUDFLARE_API_KEY, set in ~/.profile and fish conf.d/pi-cloudflare.fish).",
-    "xai/grok-4.7 is NOT enabled: OAuth login works but every request returns HTTP 402 personal-team-blocked:spending-limit (no Grok subscription/credits on that account). Replace the cursor-acp grok entry with { provider: xai, model: grok-4.7 } once grok.com shows an active subscription."
-  ]
+  "log": "~/.pi/agent/multipass-router.log"
 }
 
