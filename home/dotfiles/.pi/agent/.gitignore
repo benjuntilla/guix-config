@@ -4,3 +4,4 @@ mcp-auth.json
 models-store.json
 sessions/
 *.log
+trust.json
