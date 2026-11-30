@@ -2,6 +2,7 @@
 auth.json
 mcp-auth.json
 models-store.json
+multipass-router-health.json
 sessions/
 *.log
 trust.json
