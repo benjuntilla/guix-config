@@ -1204,6 +1204,39 @@ export default function (pi: ExtensionAPI): void {
 		}
 	});
 
+	// Foreground children never load the parent's extensions, so multipass/auto, a virtual model this file
+	// registers, did not exist there and every foreground worker failed with "model not found". Registering this
+	// file as a required child extension (pi-subagents keeps the registry on globalThis) loads it in every local
+	// child, foreground or background, for as long as the parent session lives.
+	let requiredChild: { dispose(): void } | undefined;
+	pi.on("session_start", async (_event, ctx) => {
+		requiredChild?.dispose();
+		requiredChild = undefined;
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (!sessionId) return;
+		const agentDir = resolveAgentDir();
+		try {
+			const api = (await import(
+				join(agentDir, "npm", "node_modules", "pi-subagents", "bundle", "required-child-extensions.js")
+			)) as { registerRequiredChildExtensions(input: unknown): { dispose(): void } };
+			requiredChild = api.registerRequiredChildExtensions({
+				sessionId,
+				extensions: [{ id: "multipass-router", path: join(agentDir, "extensions", "multipass-router.ts") }],
+			});
+		} catch (error) {
+			// No pi-subagents, or another host already registered this session: background children still route.
+			writeRouteLog(loadConfigFile().log, {
+				ts: new Date().toISOString(),
+				reason: "required-child-extension",
+				error: String(error).slice(0, 200),
+			});
+		}
+	});
+	pi.on("session_shutdown", () => {
+		requiredChild?.dispose();
+		requiredChild = undefined;
+	});
+
 	pi.registerVirtualModel<MultipassRouteState>({
 		provider: VIRTUAL_PROVIDER,
 		id: VIRTUAL_ID,
