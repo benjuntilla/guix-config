@@ -378,7 +378,9 @@ export function statusPresentation(
     applicable.push(record);
   }
   if (applicable.length === 0) {
-    return emptyState((input.unknown ?? 0) > 0 ? "schedules unavailable" : "schedules none");
+    // No schedules: nothing in the footer at all.
+    if ((input.unknown ?? 0) === 0) return { statusText: undefined, widgetLines: undefined, fullText: "" };
+    return emptyState("schedules unavailable");
   }
 
   const entries = applicable.map((record) => describeSchedule(record, options.timeZone));
@@ -548,7 +550,7 @@ function applyPresentation(ctx: PiExtensionContext | undefined, presentation: St
     return;
   }
   safeWidget(ctx, undefined);
-  safeStatus(ctx, presentation.statusText ?? presentation.fullText);
+  safeStatus(ctx, presentation.statusText ?? (presentation.fullText || undefined)); // nothing: clear the footer entry
 }
 
 function defaultWatch(dir: string, onChange: () => void): ScheduleWatcher {
