@@ -391,10 +391,11 @@ export function statusPresentation(
   );
 
   const singleLine = `Schedules: ${entries.map((entry) => `${entry.label} ${entry.status}`).join(" · ")}`;
-  const overflows = width !== undefined && singleLine.length > width;
+  const styled = powerline(["schedules", ...entries.map((entry) => `${entry.label} ${entry.status}`)]);
+  const overflows = width !== undefined && Math.max(singleLine.length, styled.width) > width;
   if (!overflows) {
     return {
-      statusText: singleLine,
+      statusText: styled.text,
       widgetLines: undefined,
       fullText: singleLine,
     };
@@ -406,6 +407,31 @@ export function statusPresentation(
     widgetLines: packWidgetRows(rows),
     fullText: rows.join("\n"),
   };
+}
+
+/**
+ * Powerline-style segments for the footer (pi's footer keeps colour codes): a title segment, then one segment per
+ * schedule on alternating greys, joined by the powerline arrow U+E0B0 (needs a Nerd/Powerline font). `width` is the
+ * visible width, for the overflow check; plain text (fullText) stays the form previews and tests read.
+ */
+export function powerline(parts: string[]): { text: string; width: number } {
+  const ESC = "\x1b[";
+  const ARROW = "\ue0b0";
+  const segs = parts.map((text, i) => ({
+    text: ` ${text} `,
+    bg: i === 0 ? 24 : i % 2 ? 238 : 236,
+    fg: i === 0 ? 231 : 252,
+    bold: i === 0,
+  }));
+  let out = "";
+  let width = 0;
+  segs.forEach((seg, i) => {
+    out += `${ESC}0;${seg.bold ? "1;" : ""}38;5;${seg.fg};48;5;${seg.bg}m${seg.text}`;
+    const next = segs[i + 1];
+    out += next ? `${ESC}0;38;5;${seg.bg};48;5;${next.bg}m${ARROW}` : `${ESC}0;38;5;${seg.bg}m${ARROW}${ESC}0m`;
+    width += seg.text.length + 1;
+  });
+  return { text: out, width };
 }
 
 export function statusLine(input: StatusInput | null | undefined, options: StatusFormatOptions = {}): string {
