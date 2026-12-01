@@ -671,7 +671,22 @@ const INBOX = process.env.DISCORD_INBOX
 const SHADOW = process.env.DISCORD_SHADOW
 const SENDING = new Set(['reply', 'react', 'edit_message', 'create_thread'])
 
+// FORK: <DISCORD_INBOX>.handled gets one line per successful reply, react, create_thread or edit_message, so the
+// discord-inbound extension can tell which inbound events were answered (and replay the rest on start or /reload).
+const HANDLED = INBOX ? `${INBOX}.handled` : undefined
 mcp.setRequestHandler(CallToolRequestSchema, async req => {
+  const result = await handleTool(req)
+  if (HANDLED && !SHADOW && SENDING.has(req.params.name) && !(result as { isError?: boolean }).isError) {
+    const a = (req.params.arguments ?? {}) as Record<string, unknown>
+    const line = { at: new Date().toISOString(), tool: req.params.name, chat_id: a.chat_id, message_id: a.message_id, reply_to: a.reply_to }
+    try { appendFileSync(HANDLED, JSON.stringify(line) + '\n') } catch (err) {
+      process.stderr.write(`discord channel: handled write failed: ${err}\n`)
+    }
+  }
+  return result
+})
+
+async function handleTool(req: { params: { name: string; arguments?: Record<string, unknown> } }) {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>
   if (SHADOW && SENDING.has(req.params.name)) {
     appendFileSync(SHADOW, JSON.stringify({ at: new Date().toISOString(), tool: req.params.name, args }) + '\n')
@@ -870,7 +885,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       isError: true,
     }
   }
-})
+}
 
 await mcp.connect(new StdioServerTransport())
 
@@ -964,7 +979,7 @@ if (INBOUND) client.on('messageCreate', msg => {
   handleInbound(msg).catch(e => process.stderr.write(`discord: handleInbound failed: ${e}\n`))
 })
 
-async function handleInbound(msg: Message): Promise<void> {
+async function handleInbound(msg: Message, catchUp = false): Promise<void> {
   const result = await gate(msg)
 
   if (result.action === 'drop') return
@@ -1010,7 +1025,7 @@ async function handleInbound(msg: Message): Promise<void> {
   // Typing indicator — signals "processing" until we reply (or ~10s elapses).
   // FORK: not for messages that only passed the thread rule or the decision model; nobody addressed the bot there.
   const addressed = result.kind !== 'thread' && result.kind !== 'judged'
-  if (addressed && 'sendTyping' in msg.channel) {
+  if (addressed && !catchUp && 'sendTyping' in msg.channel) {
     void msg.channel.sendTyping().catch(() => {})
   }
 
@@ -1045,6 +1060,7 @@ async function handleInbound(msg: Message): Promise<void> {
         ...('name' in msg.channel && msg.channel.name ? { channel_name: msg.channel.name } : {}),
         ...(msg.channel.isThread() ? { in_thread: 'true', parent_channel_id: msg.channel.parentId ?? '' } : {}),
         ...(result.kind ? { kind: result.kind } : {}),
+        ...(catchUp ? { caught_up: 'true' } : {}),
         ...(result.why ? { filter_why: result.why } : {}),
         ...(atts.length > 0 ? { attachment_count: String(atts.length), attachments: atts.join('; ') } : {}),
       },
@@ -1059,8 +1075,51 @@ async function handleInbound(msg: Message): Promise<void> {
   })
 }
 
+// FORK: catch-up. Messages posted while this server was down or misconfigured never reached the gateway handler
+// (2026-11-30: a teammate's question was lost that way). At startup, every channel and active thread the gate covers
+// is read back to the newest event already in the inbox (at most CATCHUP_HOURS, default 24, and CATCHUP_MAX
+// messages, default 100), and each message not yet in the inbox goes through the same gate and handler.
+async function catchUp(): Promise<void> {
+  if (!INBOX) return
+  const seen = new Set<string>()
+  let newest = 0
+  try {
+    for (const line of readFileSync(INBOX, 'utf8').split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const m = JSON.parse(line).meta ?? {}
+        if (m.message_id) seen.add(String(m.message_id))
+        const t = Date.parse(m.ts)
+        if (t > newest) newest = t
+      } catch {}
+    }
+  } catch {}
+  const hours = Number(process.env.CATCHUP_HOURS ?? 24)
+  const since = Math.max(newest, Date.now() - hours * 3_600_000)
+  const after = SnowflakeUtil.generate({ timestamp: since }).toString()
+  const access = loadAccess()
+  const found: Message[] = []
+  for (const guild of client.guilds.cache.values()) {
+    const channels = [...(await guild.channels.fetch()).values()].filter(
+      (ch): ch is NonNullable<typeof ch> => !!ch && (ch.type === ChannelType.GuildText || ch.type === ChannelType.GuildAnnouncement) && !!channelPolicy(access.groups, ch.id),
+    )
+    const threads = [...(await guild.channels.fetchActiveThreads()).threads.values()].filter((t) => !!channelPolicy(access.groups, t.parentId ?? t.id))
+    for (const ch of [...channels, ...threads]) {
+      try {
+        const msgs = await (ch as TextChannel).messages.fetch({ after, limit: 100 })
+        for (const m of msgs.values()) if (!m.author.bot && !seen.has(m.id) && m.type !== MessageType.ThreadStarterMessage) found.push(m)
+      } catch {} // no read access to this one
+    }
+  }
+  found.sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+  const max = Number(process.env.CATCHUP_MAX ?? 100)
+  for (const m of found.slice(-max)) await handleInbound(m, true).catch(e => process.stderr.write(`discord: catch-up failed: ${e}\n`))
+  process.stderr.write(`discord channel: catch-up since ${new Date(since).toISOString()}: ${found.length} missed message(s), ${Math.min(found.length, max)} handled\n`)
+}
+
 client.once('ready', c => {
   process.stderr.write(`discord channel: gateway connected as ${c.user.tag} (${INBOUND ? 'inbound and outbound' : 'send/read only'})\n`)
+  if (INBOUND) void catchUp().catch(e => process.stderr.write(`discord: catch-up failed: ${e}\n`))
 })
 
 client.login(TOKEN).catch(err => {
