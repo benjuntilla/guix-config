@@ -567,10 +567,22 @@ export function resolveConfig(raw?: Partial<MultipassRouterConfig> | null): Mult
 	};
 }
 
+/** The nearest `.pi/multipass-router.json` from `start` upward (a project's own chain), or undefined. */
+export function findProjectConfig(start: string = process.cwd()): string | undefined {
+	for (let dir = start; ; ) {
+		const candidate = join(dir, ".pi", "multipass-router.json");
+		if (existsSync(candidate)) return candidate;
+		const parent = dirname(dir);
+		if (parent === dir) return undefined;
+		dir = parent;
+	}
+}
+
+/** Config precedence: MULTIPASS_ROUTER_CONFIG, then the project's `.pi/multipass-router.json`, then the agent dir's. */
 export function loadConfigFile(): MultipassRouterConfig {
 	const configPath = process.env.MULTIPASS_ROUTER_CONFIG
 		? expandHome(process.env.MULTIPASS_ROUTER_CONFIG)
-		: join(resolveAgentDir(), "multipass-router.json");
+		: (findProjectConfig() ?? join(resolveAgentDir(), "multipass-router.json"));
 	try {
 		if (!existsSync(configPath)) return resolveConfig(null);
 		const parsed = JSON.parse(readFileSync(configPath, "utf8")) as Partial<MultipassRouterConfig>;
