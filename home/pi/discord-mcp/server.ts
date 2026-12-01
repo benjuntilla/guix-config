@@ -1076,11 +1076,18 @@ async function handleInbound(msg: Message, catchUp = false): Promise<void> {
 }
 
 // FORK: catch-up. Messages posted while this server was down or misconfigured never reached the gateway handler
-// (2026-11-30: a teammate's question was lost that way). At startup, every channel and active thread the gate covers
-// is read back to the newest event already in the inbox (at most CATCHUP_HOURS, default 24, and CATCHUP_MAX
-// messages, default 100), and each message not yet in the inbox goes through the same gate and handler.
+// (2026-11-30: a teammate's question was lost that way). While it runs, the server touches <inbox>.alive every 30 s.
+// At startup it reads back every channel and active thread the gate covers from the last time it was alive (or the
+// newest inbox event, at most CATCHUP_HOURS, default 24, back) and sends each message it never saw through the same
+// gate and handler: only the gap is read, so messages the gate already judged while it was up are not judged again.
+// Each run is logged to <inbox>.catchup.log.
+const ALIVE = INBOX ? `${INBOX}.alive` : undefined
+function catchupLog(line: string): void {
+  process.stderr.write(`discord channel: ${line}\n`)
+  if (INBOX) try { appendFileSync(`${INBOX}.catchup.log`, `${new Date().toISOString()} ${line}\n`) } catch {}
+}
 async function catchUp(): Promise<void> {
-  if (!INBOX) return
+  if (!INBOX || !ALIVE) return
   const seen = new Set<string>()
   let newest = 0
   try {
@@ -1094,11 +1101,19 @@ async function catchUp(): Promise<void> {
       } catch {}
     }
   } catch {}
+  let alive = 0
+  try { alive = statSync(ALIVE).mtimeMs } catch {}
+  // Start beating now, so a crash during the catch-up does not widen the next one.
+  const beat = () => { try { writeFileSync(ALIVE, '') } catch {} }
+  beat()
+  setInterval(beat, 30_000).unref()
   const hours = Number(process.env.CATCHUP_HOURS ?? 24)
-  const since = Math.max(newest, Date.now() - hours * 3_600_000)
+  const since = Math.max(alive || newest, Date.now() - hours * 3_600_000)
+  catchupLog(`catch-up start: since ${new Date(since).toISOString()} (${alive ? 'last alive' : 'newest inbox event'})`)
   const after = SnowflakeUtil.generate({ timestamp: since }).toString()
   const access = loadAccess()
   const found: Message[] = []
+  let unreadable = 0
   for (const guild of client.guilds.cache.values()) {
     const channels = [...(await guild.channels.fetch()).values()].filter(
       (ch): ch is NonNullable<typeof ch> => !!ch && (ch.type === ChannelType.GuildText || ch.type === ChannelType.GuildAnnouncement) && !!channelPolicy(access.groups, ch.id),
@@ -1108,21 +1123,23 @@ async function catchUp(): Promise<void> {
       try {
         const msgs = await (ch as TextChannel).messages.fetch({ after, limit: 100 })
         for (const m of msgs.values()) if (!m.author.bot && !seen.has(m.id) && m.type !== MessageType.ThreadStarterMessage) found.push(m)
-      } catch {} // no read access to this one
+      } catch { unreadable++ }
     }
   }
   found.sort((a, b) => a.createdTimestamp - b.createdTimestamp)
   const max = Number(process.env.CATCHUP_MAX ?? 100)
-  for (const m of found.slice(-max)) await handleInbound(m, true).catch(e => process.stderr.write(`discord: catch-up failed: ${e}\n`))
-  const summary = `catch-up since ${new Date(since).toISOString()}: ${found.length} missed message(s), ${Math.min(found.length, max)} handled`
-  process.stderr.write(`discord channel: ${summary}\n`)
-  // Also beside the inbox: stderr goes to the harness, where nobody reads it.
-  try { appendFileSync(`${INBOX}.catchup.log`, `${new Date().toISOString()} ${summary}\n`) } catch {}
+  let failed = 0
+  for (const m of found.slice(-max)) {
+    try {
+      await Promise.race([handleInbound(m, true), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), 60_000))])
+    } catch (e) { failed++; catchupLog(`catch-up: message ${m.id} failed: ${e}`) }
+  }
+  catchupLog(`catch-up done: ${found.length} message(s) in the gap, ${Math.min(found.length, max) - failed} passed to the gate, ${failed} failed, ${unreadable} channel(s) unreadable`)
 }
 
 client.once('ready', c => {
   process.stderr.write(`discord channel: gateway connected as ${c.user.tag} (${INBOUND ? 'inbound and outbound' : 'send/read only'})\n`)
-  if (INBOUND) void catchUp().catch(e => process.stderr.write(`discord: catch-up failed: ${e}\n`))
+  if (INBOUND) void catchUp().catch(e => catchupLog(`catch-up failed: ${e}`))
 })
 
 client.login(TOKEN).catch(err => {
