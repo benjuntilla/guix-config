@@ -1110,7 +1110,7 @@ async function catchUp(): Promise<void> {
   const hours = Number(process.env.CATCHUP_HOURS ?? 24)
   const since = Math.max(alive || newest, Date.now() - hours * 3_600_000)
   catchupLog(`catch-up start: since ${new Date(since).toISOString()} (${alive ? 'last alive' : 'newest inbox event'})`)
-  const after = SnowflakeUtil.generate({ timestamp: since }).toString()
+  const after = ((BigInt(Math.floor(since)) - 1420070400000n) << 22n).toString() // a snowflake at that time (Discord epoch)
   const access = loadAccess()
   const found: Message[] = []
   let unreadable = 0
