@@ -1114,7 +1114,10 @@ async function catchUp(): Promise<void> {
   found.sort((a, b) => a.createdTimestamp - b.createdTimestamp)
   const max = Number(process.env.CATCHUP_MAX ?? 100)
   for (const m of found.slice(-max)) await handleInbound(m, true).catch(e => process.stderr.write(`discord: catch-up failed: ${e}\n`))
-  process.stderr.write(`discord channel: catch-up since ${new Date(since).toISOString()}: ${found.length} missed message(s), ${Math.min(found.length, max)} handled\n`)
+  const summary = `catch-up since ${new Date(since).toISOString()}: ${found.length} missed message(s), ${Math.min(found.length, max)} handled`
+  process.stderr.write(`discord channel: ${summary}\n`)
+  // Also beside the inbox: stderr goes to the harness, where nobody reads it.
+  try { appendFileSync(`${INBOX}.catchup.log`, `${new Date().toISOString()} ${summary}\n`) } catch {}
 }
 
 client.once('ready', c => {
