@@ -1,114 +1,88 @@
-# Discord
+# discord-mcp
 
-Connect a Discord bot to your Claude Code with an MCP server.
+A Discord MCP server for pi (and Claude Code channels), forked from the official Claude Code Discord channel plugin
+(`anthropics/claude-plugins-official`, `external_plugins/discord`, commit `668a0c6`, Apache-2.0: see `LICENSE`).
+Pairing, the permission relay and static access mode were dropped; the allowlist in `access.json` is the only way in.
 
-When the bot receives a message, the MCP server forwards it to Claude and provides tools to reply, react, and edit messages.
+## Tools
 
-## Prerequisites
+`reply` (with attachments, split at 2,000 characters), `react`, `list_emojis`, `edit_message`, `download_attachment`,
+`fetch_messages`, `create_thread` and `poll` (a native Discord poll for a multiple-choice decision). They only reach
+chats that `access.json` allows.
 
-- [Bun](https://bun.sh) — the MCP server runs on Bun. Install with `curl -fsSL https://bun.sh/install | bash`.
+## Receiving messages
 
-## Quick Setup
-> Default pairing flow for a single-user DM bot. See [ACCESS.md](./ACCESS.md) for groups and multi-user setups.
+Only with `DISCORD_INBOX=<file>` (pi: the `discord-inbound` extension tails that file) or `DISCORD_INBOUND=1` (a Claude
+Code channel); otherwise the server is send/read only. Run one receiving server per bot, or every message arrives
+twice. The user-level pi entry (`home/dotfiles/.pi/agent/mcp.json`) is send/read only; a project that should receive
+messages defines `discord` again in its `.pi/mcp.json` with `DISCORD_INBOX`.
 
-**1. Create a Discord application and bot.**
+Each delivered message is one JSON line in the inbox and a `notifications/claude/channel` event, labelled with
+`channel_name`, `in_thread`, `parent_channel_id`, `kind` (`mention_or_reply`, `thread`, `judged`, `poll_vote`),
+`filter_why` and `caught_up`. Bot and webhook messages are never delivered.
 
-Go to the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**. Give it a name.
+Beside the inbox:
 
-Navigate to **Bot** in the sidebar. Give your bot a username.
+- `<inbox>.handled`: one line per successful reply, reaction, thread, edit or poll, so discord-inbound can replay the
+  events nobody answered.
+- `<inbox>.alive` (touched every 30 s) and `<inbox>.catchup.log`: at startup the server reads back every allowed
+  channel and active thread from the last time it was alive (at most `CATCHUP_HOURS`, default 24, and `CATCHUP_MAX`
+  messages, default 100) and sends what it never saw through the same filter.
 
-Scroll down to **Privileged Gateway Intents** and enable **Message Content Intent** — without this the bot receives messages with empty content.
+`DISCORD_SHADOW=<file>` turns every sending tool into a draft appended to that file.
 
-**2. Generate a bot token.**
+## access.json
 
-Still on the **Bot** page, scroll up to **Token** and press **Reset Token**. Copy the token — it's only shown once. Hold onto it for step 5.
+`~/.claude/channels/discord/access.json`, read on every message, so edits apply at once.
 
-**3. Invite the bot to a server.**
-
-Discord won't let you DM a bot unless you share a server with it.
-
-Navigate to **OAuth2** → **URL Generator**. Select the `bot` scope. Under **Bot Permissions**, enable:
-
-- View Channels
-- Send Messages
-- Send Messages in Threads
-- Create Public Threads
-- Read Message History
-- Attach Files
-- Add Reactions
-
-Integration type: **Guild Install**. Copy the **Generated URL**, open it, and add the bot to any server you're in.
-
-> For DM-only use you technically need zero permissions — but enabling them now saves a trip back when you want guild channels later.
-
-**4. Install the plugin.**
-
-These are Claude Code commands — run `claude` to start a session first.
-
-Install the plugin:
-```
-/plugin install discord@claude-plugins-official
-```
-
-**5. Give the server the token.**
-
-```
-/discord:configure MTIz...
-```
-
-Writes `DISCORD_BOT_TOKEN=...` to `~/.claude/channels/discord/.env`. You can also write that file by hand, or set the variable in your shell environment — shell takes precedence.
-
-> To run multiple bots on one machine (different tokens, separate allowlists), point `DISCORD_STATE_DIR` at a different directory per instance.
-
-**6. Relaunch with the channel flag.**
-
-The server won't connect without this — exit your session and start a new one:
-
-```sh
-claude --channels plugin:discord@claude-plugins-official
+```jsonc
+{
+  "dmPolicy": "allowlist",               // "disabled" drops every inbound message
+  "allowFrom": ["184695080709324800"],   // users whose DMs are delivered
+  "groups": {
+    // per channel; threads use their parent's entry; "*" covers every channel without its own entry
+    "846209781206941736": {
+      "requireMention": true,            // deliver only mentions and replies to the bot
+      "allowFrom": [],                   // only these senders (empty: anyone)
+      "filter": true                     // also every thread message, and whatever the decision model passes
+    }
+  },
+  "mentionPatterns": ["^hey sentry\\b"], // case-insensitive regexes that count as a mention
+  "ackReaction": "👀",                   // react on receipt to messages addressed to the bot ("" disables)
+  "replyToMode": "first",                // which chunks of a long reply quote the message: first | all | off
+  "textChunkLimit": 2000,
+  "chunkMode": "newline"                 // length: cut at the limit; newline: prefer paragraph breaks
+}
 ```
 
-**7. Pair.**
+With `"filter": "model"`, mentions and replies still bypass the model, but thread messages are judged too.
 
-With Claude Code running from the previous step, DM your bot on Discord — it replies with a pairing code. If the bot doesn't respond, make sure your session is running with `--channels`. In your Claude Code session:
+## The decision model
 
-```
-/discord:access pair <code>
-```
+`filter.ts` asks a model through OpenRouter whether an unaddressed message in a filtered channel should be delivered.
+It sees the message, up to seven before it and `~/.claude/channels/discord/filter-prompt.md` (a generic default is in
+`filter.ts`). It only picks deliver or drop; it cannot let a sender past an allowlist. Settings go in
+`~/.claude/channels/discord/.env` next to the bot token:
 
-Your next DM reaches the assistant.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY` | none | required for judging |
+| `DISCORD_FILTER_MODEL` | `typesafe/jev-router` | any OpenRouter model id |
+| `DISCORD_FILTER_FAIL` | `deliver` | when the model cannot be asked: `deliver` or `drop` |
+| `DISCORD_FILTER_TIMEOUT_MS` | `8000` | |
 
-**8. Lock it down.**
+Messages under four characters with no attachment are dropped without a call. Every decision is appended to
+`~/.claude/channels/discord/filter.log`.
 
-Pairing is for capturing IDs. Once you're in, switch to `allowlist` so strangers don't get pairing-code replies. Ask Claude to do it, or `/discord:access policy allowlist` directly.
+Checks: `bun filter.ts` (offline), `bun test policy.test.ts`, and `bun filter.ts --live [samples.json]` (sample
+messages against the real model, `[["message", wantDeliver], ...]`).
 
-## Access control
+## Setup
 
-See **[ACCESS.md](./ACCESS.md)** for DM policies, guild channels, mention detection, delivery config, skill commands, and the `access.json` schema.
+1. Create a bot in the Discord Developer Portal, enable **Message Content Intent**, and invite it with View Channels,
+   Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Attach Files, Add Reactions.
+2. Write `~/.claude/channels/discord/.env` (mode 600) with `DISCORD_BOT_TOKEN=...` and, for the filter,
+   `OPENROUTER_API_KEY=...`.
+3. Write `access.json` and, for filtered channels, `filter-prompt.md`.
 
-Quick reference: IDs are Discord **snowflakes** (numeric — enable Developer Mode, right-click → Copy ID). Default policy is `pairing`. Guild channels are opt-in per channel ID.
-
-## Tools exposed to the assistant
-
-| Tool | Purpose |
-| --- | --- |
-| `reply` | Send to a channel. Takes `chat_id` + `text`, optionally `reply_to` (message ID) for native threading and `files` (absolute paths) for attachments — max 10 files, 25MB each. Auto-chunks; files attach to the first chunk. Returns the sent message ID(s). |
-| `react` | Add an emoji reaction to any message by ID. Unicode emoji work directly; custom emoji need `<:name:id>` form. |
-| `list_emojis` | List the custom emoji the bot can use in a chat, in the `<:name:id>` form `react` and `reply` need. A server channel lists that server's emoji; a DM lists those of servers with an opted-in channel. The application's own emoji (Developer Portal → Emojis) are always included. Optional `query` filters by name; capped at 200 per call. |
-| `edit_message` | Edit a message the bot previously sent. Useful for "working…" → result progress updates. Only works on the bot's own messages. |
-| `fetch_messages` | Pull recent history from a channel (oldest-first). Capped at 100 per call. Each line includes the message ID so the model can `reply_to` it; messages with attachments are marked `+Natt`. Discord's search API isn't exposed to bots, so this is the only lookback. |
-| `download_attachment` | Download all attachments from a specific message by ID to `~/.claude/channels/discord/inbox/`. Returns file paths + metadata. Use when `fetch_messages` shows a message has attachments. |
-| `create_thread` | Start a public thread in an opted-in text or announcement channel. Takes `chat_id` + `name`, optionally `message_id` to start from a message. Returns the thread ID, which works as `chat_id` in the other tools. The thread follows its parent channel's access rules. Needs the Create Public Threads permission — if you invited the bot without it, add it to the bot's role. |
-
-Inbound messages trigger a typing indicator automatically — Discord shows
-"botname is typing…" while the assistant works on a response.
-
-## Attachments
-
-Attachments are **not** auto-downloaded. The `<channel>` notification lists
-each attachment's name, type, and size — the assistant calls
-`download_attachment(chat_id, message_id)` when it actually wants the file.
-Downloads land in `~/.claude/channels/discord/inbox/`.
-
-Same path for attachments on historical messages found via `fetch_messages`
-(messages with attachments are marked `+Natt`).
+`bun install` runs on every start, so the first start on a new machine installs the dependencies.
