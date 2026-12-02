@@ -9,7 +9,8 @@
     "+extensions/discord-inbound.ts",
     "+extensions/reload-runtime.ts",
     "+extensions/schedule-transcript.ts",
-    "+extensions/multipass-router.ts"
+    "+extensions/multipass-router.ts",
+    "+extensions/ask-timeout.ts"
   ],
   "subagents": {
     "defaultModel": "multipass/auto",
