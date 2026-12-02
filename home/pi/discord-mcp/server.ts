@@ -97,6 +97,7 @@ const client = new Client({
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildMessagePolls,
+        GatewayIntentBits.DirectMessagePolls, // votes in DMs: GuildMessagePolls covers server channels only
       ]
     : [GatewayIntentBits.Guilds],
   // DMs arrive as partial channels — messageCreate never fires without this. FORK: a vote on a poll posted before this
