@@ -96,10 +96,12 @@ const client = new Client({
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
+        GatewayIntentBits.GuildMessagePolls,
       ]
     : [GatewayIntentBits.Guilds],
-  // DMs arrive as partial channels — messageCreate never fires without this.
-  partials: [Partials.Channel],
+  // DMs arrive as partial channels — messageCreate never fires without this. FORK: a vote on a poll posted before this
+  // process started arrives on an uncached message, so polls and their messages may be partial too.
+  partials: [Partials.Channel, Partials.Message, Partials.Poll, Partials.PollAnswer],
 })
 
 type PendingEntry = {
@@ -661,6 +663,28 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         required: ['chat_id', 'name'],
       },
     },
+    {
+      name: 'poll',
+      description:
+        'Ask a multiple-choice decision as a native Discord poll, in place of a markdown list of options. Post it in the thread it belongs to, with the ping and the ask in text (e.g. "<@id> Decision needed: ..." plus one line on why it matters and what happens by default). Put the recommended answer first and end its text with "(Recommended)". Each vote reaches you as a Discord event (kind="poll_vote"). Returns the poll message ID.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          chat_id: { type: 'string', description: 'Channel or thread to post in.' },
+          text: { type: 'string', description: 'Message text above the poll: the @mention, the ask, why it matters, the default and when it applies.' },
+          question: { type: 'string', description: 'The poll question, at most 300 characters.' },
+          answers: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2-10 answers, each at most 55 characters, recommended first. Put what each means in text, not here.',
+          },
+          duration_hours: { type: 'number', description: 'How long the poll stays open, 1-768 hours. Default 24.' },
+          allow_multiselect: { type: 'boolean', description: 'Let voters pick several answers. Default false.' },
+          reply_to: { type: 'string', description: 'Message ID to reply to, usually the request this decision is about.' },
+        },
+        required: ['chat_id', 'question', 'answers'],
+      },
+    },
   ],
 }))
 
@@ -669,7 +693,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
 // sending tool into a draft appended to that file: nothing reaches Discord (the shadow run before a cutover).
 const INBOX = process.env.DISCORD_INBOX
 const SHADOW = process.env.DISCORD_SHADOW
-const SENDING = new Set(['reply', 'react', 'edit_message', 'create_thread'])
+const SENDING = new Set(['reply', 'react', 'edit_message', 'create_thread', 'poll'])
 
 // FORK: <DISCORD_INBOX>.handled gets one line per successful reply, react, create_thread or edit_message, so the
 // discord-inbound extension can tell which inbound events were answered (and replay the rest on start or /reload).
@@ -872,6 +896,23 @@ async function handleTool(req: { params: { name: string; arguments?: Record<stri
         }
         return { content: [{ type: 'text', text }] }
       }
+      case 'poll': {
+        const ch = await fetchAllowedChannel(args.chat_id as string)
+        if (!('send' in ch)) throw new Error('channel is not sendable')
+        const answers = (args.answers as string[] | undefined) ?? []
+        if (answers.length < 2 || answers.length > 10) throw new Error('a poll needs 2-10 answers')
+        const long = answers.find(a => !a.trim() || a.length > 55)
+        if (long !== undefined) throw new Error(`each answer must be 1-55 characters: "${long}"`)
+        const question = String(args.question ?? '')
+        if (!question.trim() || question.length > 300) throw new Error('question must be 1-300 characters')
+        const hours = Math.min(768, Math.max(1, Math.round(Number(args.duration_hours ?? 24))))
+        const sent = await ch.send({
+          ...(args.text ? { content: String(args.text).slice(0, 2000) } : {}),
+          poll: { question: { text: question }, answers: answers.map(a => ({ text: a })), duration: hours, allowMultiselect: Boolean(args.allow_multiselect) },
+          ...(args.reply_to ? { reply: { messageReference: args.reply_to as string, failIfNotExists: false } } : {}),
+        })
+        return { content: [{ type: 'text', text: `poll posted (id: ${sent.id}), open for ${hours} h. Votes arrive as Discord events with kind="poll_vote".` }] }
+      }
       default:
         return {
           content: [{ type: 'text', text: `unknown tool: ${req.params.name}` }],
@@ -967,6 +1008,46 @@ if (INBOUND) client.on('interactionCreate', async (interaction: Interaction) => 
   await interaction
     .update({ content: `${interaction.message.content}\n\n${label}`, components: [] })
     .catch(() => {})
+})
+
+// FORK: poll votes. Each vote on one of the bot's polls, by someone the channel's access rules would let through,
+// reaches the session like a message (kind="poll_vote"), so a decision taken by voting is seen at once.
+if (INBOUND) client.on('messagePollVoteAdd', (answer, userId) => {
+  void (async () => {
+    // The message brings the full poll (question, answers, counts) even when the vote came on an uncached one.
+    const msg = await answer.poll.channel.messages.fetch(answer.poll.messageId)
+    const poll = msg.poll
+    if (!poll || msg.author.id !== client.user?.id) return
+    const voted = poll.answers.get(answer.id)?.text ?? answer.text ?? `answer ${answer.id}`
+    const access = loadAccess()
+    if (msg.channel.type === ChannelType.DM) {
+      if (!access.allowFrom.includes(userId)) return
+    } else {
+      const key = msg.channel.isThread() ? msg.channel.parentId ?? msg.channelId : msg.channelId
+      const policy = channelPolicy(access.groups, key)
+      const allowed = policy?.allowFrom?.length ? policy.allowFrom : access.allowFrom
+      if (!policy || (allowed.length && !allowed.includes(userId))) return
+    }
+    const user = await client.users.fetch(userId).catch(() => undefined)
+    const tally = poll.answers.map(a => `${a.text} ${a.voteCount}`).join(', ')
+    const params = {
+      content: `voted "${voted}" on your poll "${poll.question.text}" (votes now: ${tally})`,
+      meta: {
+        chat_id: msg.channelId,
+        message_id: msg.id,
+        user: user?.username ?? userId,
+        user_id: userId,
+        ts: new Date().toISOString(),
+        kind: 'poll_vote',
+        ...('name' in msg.channel && msg.channel.name ? { channel_name: msg.channel.name } : {}),
+        ...(msg.channel.isThread() ? { in_thread: 'true', parent_channel_id: msg.channel.parentId ?? '' } : {}),
+      },
+    }
+    if (INBOX) try { appendFileSync(INBOX, JSON.stringify(params) + '\n') } catch (err) {
+      process.stderr.write(`discord channel: inbox write failed: ${err}\n`)
+    }
+    mcp.notification({ method: 'notifications/claude/channel', params }).catch(() => {})
+  })().catch(e => process.stderr.write(`discord: poll vote failed: ${e}\n`))
 })
 
 if (INBOUND) client.on('messageCreate', msg => {
