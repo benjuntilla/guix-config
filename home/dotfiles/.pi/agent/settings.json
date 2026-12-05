@@ -1,8 +1,8 @@
 {
   "lastChangelogVersion": "1.7.0",
   "theme": "system",
-  "defaultProvider": "cloudflare-ai-gateway",
-  "defaultModel": "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "defaultProvider": "antigravity-acp",
+  "defaultModel": "gemini-4-hydrogen",
   "defaultThinkingLevel": "high",
   "extensions": [
     "+extensions/schedule-status.ts",
@@ -21,8 +21,6 @@
       "strict": true,
       "allow": [
         "multipass/*",
-        "cloudflare-ai-gateway/*",
-        "cloudflare-workers-ai/*",
         "anthropic/*",
         "openai-codex/*",
         "antigravity-acp/*",

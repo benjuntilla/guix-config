@@ -80,7 +80,6 @@ export const DEFAULT_CONFIG: MultipassRouterConfig = {
 		{ provider: "antigravity-acp", model: "gemini-4-hydrogen" },
 		{ provider: "opencode-go", model: "hy4-flash-free" },
 		{ provider: "cursor-acp", model: "grok-4.7" },
-		{ provider: "cloudflare-ai-gateway", model: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
 	],
 	exclude: ["opencode"],
 	excludeOrchestratorProvider: true,
