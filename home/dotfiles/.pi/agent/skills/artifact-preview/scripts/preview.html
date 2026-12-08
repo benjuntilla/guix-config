@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifact preview</title>
+<style>
+  :root { color-scheme: light; --paper: #fff; --ink: #27251f;
+          --subtle: #686358; --rule: #ddd8cc; --link: #385a65; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 19px/1.55 Charter, 'Bitstream Charter', Georgia, serif; }
+  header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap;
+           align-items: center; justify-content: space-between; gap: 8px; padding: 10px clamp(12px, 5vw, 30px);
+           border-bottom: 1px solid var(--rule); background: var(--paper);
+           font: 13px/1.4 system-ui, sans-serif; }
+  select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--rule);
+           border-radius: 6px; padding: 5px 8px; }
+  #count { color: var(--subtle); font-variant-numeric: tabular-nums; }
+  main { max-width: 68ch; margin: auto; padding: 20px clamp(14px, 5vw, 32px) 48px;
+         overflow-wrap: anywhere; }
+  h1, h2, h3 { line-height: 1.18; text-wrap: balance; }
+  h1 { font-size: clamp(27px, 5vw, 40px); margin: .25em 0 .65em; }
+  h2 { font-size: 1.25em; margin-top: 1.35em; }
+  a { color: var(--link); }
+  blockquote { margin-left: 0; padding-left: 1em; border-left: 3px solid var(--rule); }
+  pre, table { display: block; overflow-x: auto; }
+  th, td { padding: .25em .55em; border-bottom: 1px solid var(--rule); text-align: left; }
+  img { max-width: 100%; }
+</style>
+<header>
+  <select id="file" aria-label="Markdown file">{{files}}</select>
+  <output id="count" title="Excludes the assignment prompt, headings, references, and code">Loading…</output>
+</header>
+<main id="document"></main>
+<script>
+  const file = document.querySelector('#file');
+  const content = document.querySelector('#document');
+  const count = document.querySelector('#count');
+  const formatter = new Intl.NumberFormat();
+  let current;
+  async function refresh() {
+    const selected = file.value;
+    try {
+      const response = await fetch(selected);
+      if (!response.ok) throw new Error('Preview unavailable');
+      const data = await response.json();
+      if (file.value !== selected || (current?.file === selected && current?.version === data.version)) return;
+      const switched = current?.file !== selected;
+      current = {file: selected, version: data.version};
+      content.innerHTML = data.html;
+      count.textContent = `${formatter.format(data.words)} words`;
+      if (switched) window.scrollTo(0, 0);
+    } catch {
+      if (file.value !== selected) return;
+      current = undefined;
+      count.textContent = 'Preview offline';
+    }
+  }
+  file.addEventListener('change', refresh);
+  (async function poll() {
+    await refresh();
+    setTimeout(poll, 1000);
+  })();
+</script>
+</html>

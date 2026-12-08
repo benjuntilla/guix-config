@@ -1,0 +1,6 @@
+.DS_Store
+*.ans
+*.png
+!docs/*.png
+# built into ${XDG_CACHE_HOME:-~/.cache}/rex-md-overlay by remote-leaf/open.sh
+remote-leaf/rex-md-overlay

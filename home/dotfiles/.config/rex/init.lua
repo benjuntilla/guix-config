@@ -1,12 +1,12 @@
--- rex-addons: https://github.com/benjuntilla/rex-addons
--- Clone it to ~/src/rex-addons, or set REX_ADDONS to where it lives.
+-- Add-ons (aquarium, grab, unread, remote-leaf Markdown overlay) live in
+-- addons/ next to this file, so they ship with the dotfiles on every machine.
 do
-  local root = os.getenv("REX_ADDONS") or ((os.getenv("HOME") or "") .. "/src/rex-addons")
-  local f = io.open(root .. "/init.lua", "r")
+  local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
+  local addons = here .. "/addons/init.lua"
+  local f = io.open(addons, "r")
   if f then
     f:close()
-    REX_ADDONS = root
-    dofile(root .. "/init.lua")
+    dofile(addons)
   end
 end
 

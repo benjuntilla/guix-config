@@ -45,8 +45,12 @@ The codebase is organized into two main areas:
   - Window managers (Niri)
   - Various applications (Rofi, Dunst, Zathura, etc.)
   - Pi agent config under `.pi/agent/` (settings, models, extensions,
-    agents); secrets, sessions, logs and the generated model catalog are
+    agents, skills); secrets, sessions, logs and the generated model catalog are
     ignored via `.pi/agent/.gitignore`
+  - Rex config under `.config/rex/`: `init.lua` loads the add-ons in
+    `addons/` next to it (aquarium, grab, unread, remote-leaf Markdown
+    overlay); `.local/bin/rex-preview <file.md>` opens the overlay beside the
+    current Rex pane, locally or from a remote Rex host
 
 ### Package Management
 

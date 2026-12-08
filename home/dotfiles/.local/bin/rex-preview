@@ -1,0 +1,57 @@
+#!/bin/sh
+# rex-preview: show a Markdown file in the native macOS Charter overlay, in a
+# new pane to the right of the Rex terminal this runs in ($REX_BLOCK).
+#
+#   rex-preview <file.md>
+#
+# On macOS it runs the remote-leaf add-on (open.sh) directly. On a remote Rex
+# host (ovh-gb, ...) it asks the Mac to do it:
+#
+#   rex -S macbook run -s rex-hosts --focus=false --wait -- open.sh <host> <file> <block>
+#
+# and the Mac's overlay then follows the file over ssh (or `rex cp`).
+#
+# Environment:
+#   REX_PREVIEW_MAC      Rex host label of the Mac            (default: macbook)
+#   REX_PREVIEW_SESSION  Mac session that runs the helper     (default: rex-hosts)
+#   REX_PREVIEW_HOST     how the Mac reaches this host        (default: this
+#                        server's Tailscale https endpoint, mapped to the Mac's
+#                        own label for it by open.sh)
+#   REX_ADDONS           add-ons dir (default: ${XDG_CONFIG_HOME:-~/.config}/rex/addons)
+set -eu
+
+die() { echo "rex-preview: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h|--help) echo "Usage: rex-preview <file.md>"; exit 0 ;;
+  "") echo "Usage: rex-preview <file.md>" >&2; exit 2 ;;
+esac
+[ "$#" -eq 1 ] || die "takes exactly one file"
+[ -f "$1" ] || die "no such file: $1"
+[ -n "${REX_BLOCK:-}" ] || die "run this inside a Rex terminal (REX_BLOCK is not set)"
+
+FILE="$(CDPATH= cd -- "$(dirname -- "$1")" && pwd -P)/$(basename -- "$1")"
+REX="${REX_BIN_DIR:+$REX_BIN_DIR/}rex"
+command -v "$REX" >/dev/null 2>&1 || REX=rex
+
+if [ "$(uname -s)" = Darwin ]; then
+  OPEN="${REX_ADDONS:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/addons}/remote-leaf/open.sh"
+  [ -x "$OPEN" ] || die "missing $OPEN (are the guix-config dotfiles linked?)"
+  exec "$OPEN" local "$FILE" "$REX_BLOCK"
+fi
+
+# Remote host: tell the Mac which server, file and pane to overlay.
+HOST="${REX_PREVIEW_HOST:-}"
+if [ -z "$HOST" ]; then
+  HOST="$("$REX" server status 2>/dev/null | awk '$1 == "https:" { print $2; exit }')"
+fi
+[ -n "$HOST" ] || HOST="$(hostname -s)"
+
+MAC="${REX_PREVIEW_MAC:-macbook}"
+echo "rex-preview: asking $MAC to overlay $FILE beside $REX_BLOCK" >&2
+# The helper runs on the Mac, so expand its paths there, not here. --wait
+# returns open.sh's exit status; its stdout is just the helper's block id.
+# The preview pane is labeled with the file name (see `rex block list`).
+exec "$REX" -S "$MAC" run -s "${REX_PREVIEW_SESSION:-rex-hosts}" --focus=false --wait -- \
+  sh -c 'exec "${XDG_CONFIG_HOME:-$HOME/.config}/rex/addons/remote-leaf/open.sh" "$@"' \
+  rex-preview "$HOST" "$FILE" "$REX_BLOCK" >/dev/null
