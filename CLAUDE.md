@@ -50,7 +50,9 @@ The codebase is organized into two main areas:
   - Rex config under `.config/rex/`: `init.lua` loads the add-ons in
     `addons/` next to it (aquarium, grab, unread, remote-leaf Markdown
     overlay); `.local/bin/rex-preview <file.md>` opens the overlay beside the
-    current Rex pane, locally or from a remote Rex host
+    current Rex pane, locally or from a remote Rex host. Use
+    `.local/bin/rex-glow <file.md>` for a pager-free terminal view on the right.
+    Enter clears the scrollback and reloads the file.
 
 ### Package Management
 

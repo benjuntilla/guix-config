@@ -1,0 +1,38 @@
+#!/bin/sh
+# Open a pager-free Markdown pane on the right. Refresh on edits or Enter.
+set -eu
+
+usage() { printf 'Usage: rex-glow <file.md>\n'; }
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+[ "$#" -eq 1 ] || { usage >&2; exit 2; }
+[ -f "$1" ] || { printf 'rex-glow: not a file: %s\n' "$1" >&2; exit 1; }
+: "${REX_BLOCK:?Run rex-glow from a Rex terminal}"
+glow=$(command -v glow) || { printf 'rex-glow: install Glow first\n' >&2; exit 1; }
+bash=$(command -v bash) || { printf 'rex-glow: install Bash first\n' >&2; exit 1; }
+
+exec rex split -b "$REX_BLOCK" --split=right --ratio 42 --focus=false \
+  --label "$(basename -- "$1")" --cwd "$PWD" --shell=none -- "$bash" -c '
+    last=
+    while :; do
+      stamp=$(cksum 2>/dev/null < "$2") || stamp=missing
+      if [ "$stamp" != "$last" ]; then
+        printf "\033[H\033[2J\033[3J"
+        cols=$(stty size | awk "{print \$2}")
+        # Glow can start a pager when --pager is present, even with a false value.
+        if [ "$stamp" = missing ]; then
+          printf "Waiting for %s\n" "$2"
+        else
+          env PAGER=cat GLOW_PAGER=false "$1" --style auto --width "${cols:-72}" -- "$2"
+        fi
+        printf "\nAuto-refresh on. Enter reloads; Ctrl-D closes. "
+        last=$stamp
+      fi
+      if IFS= read -r -t 1 _; then
+        last=
+      elif [ "$?" -le 128 ]; then
+        break
+      fi
+    done
+  ' rex-glow "$glow" "$1"
