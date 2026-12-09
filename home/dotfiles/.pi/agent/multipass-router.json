@@ -9,12 +9,8 @@
       "model": "gpt-6.2-sol"
     },
     {
-      "provider": "antigravity-acp",
+      "provider": "gemini-app",
       "modelPattern": "gemini-*"
-    },
-    {
-      "provider": "antigravity-acp",
-      "modelPattern": "*claude*"
     },
     {
       "provider": "opencode-go",

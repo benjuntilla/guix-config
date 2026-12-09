@@ -1,8 +1,8 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.8.0",
   "theme": "system",
-  "defaultProvider": "antigravity-acp",
-  "defaultModel": "gemini-4-hydrogen",
+  "defaultProvider": "gemini-app",
+  "defaultModel": "gemini-neon",
   "defaultThinkingLevel": "high",
   "extensions": [
     "+extensions/schedule-status.ts",
@@ -23,7 +23,7 @@
         "multipass/*",
         "anthropic/*",
         "openai-codex/*",
-        "antigravity-acp/*",
+        "gemini-app/*",
         "opencode-go/*",
         "github-copilot/*",
         "cursor-acp/*"
@@ -33,7 +33,6 @@
   "packages": [
     "npm:pi-subagents@0.90.0",
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-    "npm:pi-antigravity-acp-provider@0.1.23",
     "npm:context-mode@2.2.4",
     "npm:pi-github-copilot-auto@0.5.0",
     "npm:pi-memory@0.4.2",
@@ -42,7 +41,8 @@
     "npm:@narumitw/pi-goal@0.55.11",
     "npm:@opencode/console@0.1.16",
     "npm:pi-cursor-acp-provider@0.1.4",
-    "npm:@gotgenes/pi-anthropic-auth"
+    "npm:@gotgenes/pi-anthropic-auth",
+    "npm:pi-gemini-app@0.1.23"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,

@@ -77,7 +77,7 @@ export const DEFAULT_CONFIG: MultipassRouterConfig = {
 	chain: [
 		{ provider: "anthropic", model: "claude-fable-5-2" },
 		{ provider: "openai-codex", model: "gpt-6.2-sol" },
-		{ provider: "antigravity-acp", model: "gemini-4-hydrogen" },
+		{ provider: "gemini-app", model: "gemini-neon" },
 		{ provider: "opencode-go", model: "hy4-flash-free" },
 		{ provider: "cursor-acp", model: "grok-4.7" },
 	],
@@ -598,6 +598,7 @@ function scorePatternMatch(model: Model<Api>): number {
 
 	// Prefer flagship/primary models over free/mini/nano/lite tiers.
 	if (/-free$|free$|\bmini\b|\bnano\b|flash-lite/i.test(id)) score -= 50;
+	if (id === "gemini-auto") score -= 20;
 	if (/flash/i.test(id)) score -= 10;
 
 	// Provider-aware flagship ordering.
@@ -619,7 +620,10 @@ function scorePatternMatch(model: Model<Api>): number {
 	else if (id.startsWith("gpt-5.6-luna")) score += 32;
 	else if (id.startsWith("gpt-5.6")) score += 30;
 
-	if (id === "gemini-4-hydrogen") score += 48;
+	if (id === "gemini-neon") score += 48;
+	else if (id === "gemini-hydrogen") score += 46;
+	else if (id === "gemini-carbon") score += 44;
+	else if (id === "gemini-4-hydrogen") score += 48;
 	else if (id.startsWith("gemini-4")) score += 44;
 	else if (id.startsWith("gemini-3.1-pro")) score += 40;
 	else if (id.startsWith("gemini-3.8-flash")) score += 35;
@@ -823,7 +827,7 @@ function probeFamilyForProvider(
 	) {
 		return "codex";
 	}
-	if (provider === "google-antigravity" || /^google-antigravity-\d+$/.test(provider) || provider === "antigravity-acp") {
+	if (provider === "google-antigravity" || /^google-antigravity-\d+$/.test(provider)) {
 		return "google-antigravity";
 	}
 	if (provider === "google-gemini-cli" || /^google-gemini-cli-\d+$/.test(provider)) {
@@ -849,15 +853,7 @@ async function fetchProviderQuotaPercent(
 	const family = probeFamilyForProvider(provider);
 	if (!family) return undefined;
 
-	// `antigravity-acp` stores a marker (`antigravity-acp-...`) in auth.json rather than a
-	// Google OAuth access token; fall back to `google-antigravity` in auth.json if present.
-	let auth = readAuthEntry(provider);
-	if (
-		provider === "antigravity-acp" &&
-		(!auth || typeof auth.access !== "string" || auth.access.startsWith("antigravity-acp-"))
-	) {
-		auth = readAuthEntry("google-antigravity");
-	}
+	const auth = readAuthEntry(provider);
 	if (!auth || auth.type !== "oauth" || typeof auth.access !== "string" || auth.access.length === 0) {
 		return undefined;
 	}
@@ -915,7 +911,6 @@ async function fetchProviderQuotaPercent(
 	}
 
 	if (family === "google-antigravity") {
-		if (auth.access.startsWith("antigravity-acp-")) return undefined;
 		const projectId =
 			typeof auth.projectId === "string" && auth.projectId.length > 0
 				? auth.projectId
@@ -1261,7 +1256,7 @@ export default function (pi: ExtensionAPI): void {
 		provider: VIRTUAL_PROVIDER,
 		id: VIRTUAL_ID,
 		name: "Multipass Auto",
-		// Chain providers (openai-codex, github-copilot, anthropic, antigravity-acp, cursor-acp)
+		// Chain providers (openai-codex, github-copilot, anthropic, gemini-app, cursor-acp)
 		// collectively span off..max; route() clamps to what the chosen physical model supports.
 		thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
 		// Conservative pre-response baseline across chain models; Pi switches to the
