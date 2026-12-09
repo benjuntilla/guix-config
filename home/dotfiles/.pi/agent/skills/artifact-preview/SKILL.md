@@ -6,7 +6,11 @@ compatibility: A Mac running Rex.app with the guix-config dotfiles (Xcode comman
 
 # Artifact preview
 
-## One file: `rex-preview` (default, local or remote)
+## Live terminal Markdown or TODO: `rex-glow`
+
+When the user asks for a terminal split, Glow, or a live TODO pane, run `rex-glow TODO.md` from the current Rex terminal (substitute the requested file). It opens to the right without moving focus and uses Glow's auto colors. The pane redraws within about a second of a file edit and clears stale scrollback. Enter forces a reload; Ctrl-D closes it. It needs Bash and Glow on the host, but no Mac overlay. If the helper is not on PATH in a Guix checkout, run `home/dotfiles/.local/bin/rex-glow` from that checkout by absolute path.
+
+## One file: `rex-preview` (default for the Mac overlay)
 
 Run it from the Rex terminal Pi is in, with the Markdown file the user wants to see:
 
