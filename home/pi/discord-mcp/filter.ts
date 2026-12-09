@@ -4,7 +4,7 @@
 // the sender allowlist (always first), then mentions of the bot, replies to its messages and every message in a
 // thread, which are delivered without asking the model. Everything else in such a channel is judged here.
 //
-// The model is called through OpenRouter. Settings (process env, or ~/.claude/channels/discord/.env):
+// The model is called through OpenRouter. Settings (process env; the key from varlock, see secrets.ts):
 //   OPENROUTER_API_KEY        required for judging
 //   DISCORD_FILTER_MODEL      default "typesafe/jev-router"
 //   DISCORD_FILTER_FAIL       what to do when the model cannot be asked: "deliver" (default) or "drop"
@@ -23,6 +23,7 @@
 import { appendFileSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
+import { loadSecrets } from './secrets'
 
 const STATE_DIR = process.env.DISCORD_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'discord')
 
@@ -167,12 +168,8 @@ if (import.meta.main) {
 
   if (process.argv.includes('--live')) {
     // Reads the key the same way server.ts does.
-    try {
-      for (const line of readFileSync(join(STATE_DIR, '.env'), 'utf8').split('\n')) {
-        const m = line.match(/^(\w+)=(.*)$/)
-        if (m && process.env[m[1]!] === undefined) process.env[m[1]!] = m[2]
-      }
-    } catch {}
+    const problem = loadSecrets(STATE_DIR)
+    if (problem) console.log(`filter live check: ${problem}`)
     delete process.env.DISCORD_FILTER_FAIL
     const file = process.argv[process.argv.indexOf('--live') + 1]
     const samples: [string, boolean][] = file
