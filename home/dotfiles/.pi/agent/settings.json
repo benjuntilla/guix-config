@@ -10,7 +10,8 @@
     "+extensions/reload-runtime.ts",
     "+extensions/schedule-transcript.ts",
     "+extensions/multipass-router.ts",
-    "+extensions/ask-timeout.ts"
+    "+extensions/ask-timeout.ts",
+    "+extensions/osc133-prompts.ts"
   ],
   "subagents": {
     "defaultModel": "multipass/auto",
