@@ -1,0 +1,20 @@
+#!/bin/sh
+# Turn on Rex's outbound tailnet routing, so commands on this machine (rex -S
+# macbook, rex-preview) reach tailnet devices through the Rex server's own
+# Tailscale node. Rex 1.0.2 leaves it off and has no start flag for it, so a
+# restarted server loses it; cron runs this every few minutes to turn it back on.
+#
+#   rex-tailnet-outbound <server-socket>
+#
+# Prints "enabled" when it turned routing on, nothing when it was already on.
+set -eu
+sock=${1:?usage: rex-tailnet-outbound <server-socket>}
+REX=$(command -v rex 2>/dev/null || printf /usr/local/bin/rex)
+rex() { "$REX" -S "unix://$sock" --autostart=false "$@"; }
+
+status=$(rex api call server.status '{}')
+printf '%s' "$status" | grep -qE '"outbound": ?true' && exit 0
+printf '%s' "$status" | grep -qE '"state": ?"running"' || exit 0  # Tailscale isn't up yet
+
+rex api call server.tailscale.enable '{"allow_tailnet_members": false, "outbound": true}' >/dev/null
+echo enabled

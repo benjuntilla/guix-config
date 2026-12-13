@@ -1,0 +1,35 @@
+#!/bin/sh
+# ssh-keygen for git commit signing through a forwarded ssh-agent.
+#
+# Use as gpg.ssh.program on a host that has no signing key of its own:
+# it finds an agent that holds the signing key and runs ssh-keygen with it.
+# Long-lived shells (Rex, tmux) keep an SSH_AUTH_SOCK that died with the
+# login that started them, so this also looks at every forwarded agent
+# socket of the user's current ssh logins.
+#
+# Set GIT_SIGNING_PUBKEY, or it uses user.signingkey ("key::..." or a path).
+# With no agent holding the key, signing fails, so the commit fails too
+# instead of going in unsigned.
+
+key=${GIT_SIGNING_PUBKEY:-$(git config --get user.signingkey)}
+case $key in
+  key::*) key=${key#key::} ;;
+  *) [ -f "$key" ] && key=$(cat "$key") ;;
+esac
+# "ssh-ed25519 AAAA... comment" -> "ssh-ed25519 AAAA..."
+key=$(printf '%s\n' "$key" | awk '{print $1" "$2}')
+
+has_key() {
+  SSH_AUTH_SOCK=$1 ssh-add -L 2>/dev/null | awk '{print $1" "$2}' | grep -qxF "$key"
+}
+
+for s in "$SSH_AUTH_SOCK" /tmp/ssh-*/agent.*; do
+  [ -S "$s" ] && [ -O "$s" ] || continue
+  if has_key "$s"; then
+    SSH_AUTH_SOCK=$s exec ssh-keygen "$@"
+  fi
+done
+
+echo "ssh-keygen-forwarded: no ssh-agent holds the signing key." >&2
+echo "Connect with agent forwarding (ssh -A) from a machine that has it." >&2
+exit 1
