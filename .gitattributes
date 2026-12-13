@@ -1,0 +1,4 @@
+# Run once per clone with jq installed. Pi keeps both fields in the working file.
+# git config --local filter.pi-settings.clean "jq -e 'del(.lastChangelogVersion, .extensionChangelogVersions)'"
+# git config --local filter.pi-settings.required true
+home/dotfiles/.pi/agent/settings.json filter=pi-settings

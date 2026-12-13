@@ -1,5 +1,4 @@
 {
-  "lastChangelogVersion": "1.8.0",
   "theme": "system",
   "defaultProvider": "gemini-app",
   "defaultModel": "gemini-neon",
@@ -48,16 +47,6 @@
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
   "tuiMode": "regular",
-  "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-subagents@0.90.0\",\"scope\":\"user\"}": "0.90.0",
-    "{\"source\":\"npm:@howaboua/pi-ask@0.0.23\",\"scope\":\"user\"}": "0.0.23",
-    "{\"source\":\"npm:pi-github-copilot-auto@0.5.0\",\"scope\":\"user\"}": "0.5.0",
-    "{\"source\":\"npm:pi-memory@0.4.2\",\"scope\":\"user\"}": "0.4.2",
-    "{\"source\":\"npm:@sting8k/pi-vcc@0.12.1\",\"scope\":\"user\"}": "0.12.1",
-    "{\"source\":\"npm:@narumitw/pi-goal@0.55.11\",\"scope\":\"user\"}": "0.55.11",
-    "{\"source\":\"npm:pi-cursor-acp-provider@0.1.4\",\"scope\":\"user\"}": "0.1.4",
-    "{\"source\":\"npm:@gotgenes/pi-anthropic-auth\",\"scope\":\"user\"}": "3.7.0"
-  },
   "warnings": {
     "anthropicExtraUsage": false
   }
