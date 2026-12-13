@@ -1,5 +1,6 @@
 {
   "theme": "system",
+  "editorPaddingX": 1,
   "defaultProvider": "gemini-app",
   "defaultModel": "gemini-neon",
   "defaultThinkingLevel": "high",
