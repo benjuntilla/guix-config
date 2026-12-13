@@ -18,7 +18,7 @@
   #diffFilter = delta --color-only
 [delta]
   navigate = true
-  light = false
+  detect-dark-light = auto
   side-by-side = true
   hyperlinks = true
   hyperlinks-file-link-format = "file-line://{path}:{line}"
