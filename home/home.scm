@@ -41,6 +41,7 @@
                      ("XDG_DESKTOP_DIR" . "$HOME/Downloads/Desktop")
                      ("XDG_DATA_DIRS" . "/home/ben/.local/share:/var/lib/flatpak/exports/share:/home/ben/.local/share/flatpak/exports/share:$XDG_DATA_DIRS")
                      ("DELTA_FEATURES" . "side-by-side")
+                     ("PI_BG_FEATURES" . "process")
                      ("GLIBC_TUNABLES" . "glibc.rtld.dynamic_sort=2")
                      ("AWS_VAULT_BACKEND" . "pass")
                      ("AWS_VAULT_PASS_PREFIX" . "aws-vault/")

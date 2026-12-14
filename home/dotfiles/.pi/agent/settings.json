@@ -43,7 +43,8 @@
     "npm:@opencode/console@0.1.16",
     "npm:pi-cursor-acp-provider@0.1.4",
     "npm:@gotgenes/pi-anthropic-auth",
-    "npm:pi-gemini-app@0.1.23"
+    "npm:pi-gemini-app@0.1.23",
+    "npm:pi-background-tasks@2.6.10"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
