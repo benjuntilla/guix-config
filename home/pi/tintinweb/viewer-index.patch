@@ -1,0 +1,68 @@
+diff --git a/src/index.ts b/src/index.ts
+index b9241ff..52e9fd6 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -79,7 +79,7 @@ import {
+   type UICtx,
+ } from "./ui/agent-widget.js";
+ import { createAgentsMenu } from "./ui/agents-menu.js";
+-import { ConversationViewer, getConversationOverlayOptions, type ViewerBackgroundAction } from "./ui/conversation-viewer.js";
++import { adjacentConversation, ConversationViewer, getConversationOverlayOptions, type ViewerBackgroundAction } from "./ui/conversation-viewer.js";
+ import { FleetList, type FleetUICtx, type FleetWorkflow } from "./ui/fleet-list.js";
+ import { createSettingsPage, type SettingsPageDeps } from "./ui/settings-menu.js";
+ import { renderWorkflowCard, renderWorkflowEntryCard } from "./ui/workflow-card.js";
+@@ -3512,31 +3512,32 @@ Terse command-style prompts produce shallow, generic work.
+     return `${label} (→ ${resolvedFull.replace(/-\d{8}$/, "")})`;
+   }
+ 
+-  async function viewAgentConversation(ctx: ExtensionCommandContext, record: AgentRecord) {
+-    if (!record.session) {
+-      ctx.ui.notify(`Agent is ${record.status === "queued" ? "queued" : "expired"} — no session available.`, "info");
++  async function viewAgentConversation(ctx: ExtensionCommandContext, initial: AgentRecord) {
++    if (!initial.session) {
++      ctx.ui.notify(`Agent is ${initial.status === "queued" ? "queued" : "expired"} — no session available.`, "info");
+       return;
+     }
+ 
+-    const session = record.session;
+-    const activity = agentActivity.get(record.id);
+-    let overlayOptions = getConversationOverlayOptions({ mode: "regular" });
+-
+-    await ctx.ui.custom<undefined>(
+-      (tui, theme, keybindings, done) => {
+-        overlayOptions = getConversationOverlayOptions(tui);
+-        return new ConversationViewer(tui, session, record, activity, theme, done, () => {
+-          if (manager.abort(record.id)) {
+-            ctx.ui.notify(`Stopped "${record.description}".`, "info");
+-          }
+-        }, keybindings, (message: string) => manager.steer(record.id, message), showCost, getViewerMarkdown, (mode) => chooseViewerMarkdown(mode, ctx), getFullscreenScrollbar(),
+-        backgroundActionFor(record, message => ctx.ui.notify(message, "info")));
+-      },
+-      {
+-        overlay: true,
+-        overlayOptions: () => overlayOptions,
+-      },
+-    );
++    let next: AgentRecord | undefined = initial;
++    while (next?.session) {
++      const record: AgentRecord = next;
++      const session = next.session;
++      let overlayOptions = getConversationOverlayOptions({ mode: "regular" });
++      next = await ctx.ui.custom<AgentRecord | undefined>(
++        (tui, theme, keybindings, done) => {
++          overlayOptions = getConversationOverlayOptions(tui);
++          return new ConversationViewer(tui, session, record, agentActivity.get(record.id), theme, done, () => {
++            if (manager.abort(record.id)) ctx.ui.notify(`Stopped "${record.description}".`, "info");
++          }, keybindings, (message: string) => manager.steer(record.id, message), showCost, getViewerMarkdown, (mode) => chooseViewerMarkdown(mode, ctx), getFullscreenScrollbar(),
++          backgroundActionFor(record, message => ctx.ui.notify(message, "info")), direction => {
++            const roster = manager.listAgents().filter(agent => agent.workflowId === record.workflowId);
++            const neighbor = adjacentConversation(roster, record.id, direction);
++            if (neighbor) done(neighbor);
++          });
++        },
++        { overlay: true, overlayOptions: () => overlayOptions },
++      );
++    }
+   }
+ 
+ 

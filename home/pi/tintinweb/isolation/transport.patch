@@ -1,0 +1,112 @@
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -298,7 +298,8 @@
+  */
+ export { FOREIGN_WORKFLOW_TOOL_NAMES, WORKFLOW_ENTRY_TYPE, type WorkflowEntryData, workflowEntryData };
+
+-export default function (pi: ExtensionAPI) {
++export default function (pi: ExtensionAPI, transport?: (manager: AgentManager, refresh: () => void) => void,
++  observeWorker?: (session: any) => void) {
+   // Child AgentSessions load normal extensions. Re-entering this extension there
+   // would create another manager and leak handlers. Nested orchestration is
+   // injected as scoped custom tools by the existing manager instead.
+@@ -648,6 +649,9 @@
+     } catch { /* stale `pi` after a session replacement */ }
+   });
+
++  // Off-profile host only. The worker itself always loads the ordinary entry.
++  transport?.(manager, () => { widget.update(); fleet.update(); });
++
+   // Expose manager via Symbol.for() global registry for cross-package access.
+   // Standard Node.js pattern for cross-package singletons (used by OpenTelemetry, etc.).
+   // Documented for callers in docs/rpc.md ("The manager registry").
+@@ -955,6 +959,7 @@
+       watchHandoffKey(ctx.ui);
+     }
+     manager.clearCompleted(true);
++    if (transport) fleet.update();
+     // This session's own agents, by name, so `@handle` and `get_subagent_result`
+     // reach them after a reload or a restart as they did before it.
+     manager.restoreTombstones(latestAgentRecordEntries(ctx.sessionManager.getBranch()));
+@@ -1371,7 +1376,7 @@
+     let sent = 0;
+     for (const id of [...ids]) {
+       const wake = foregroundHandoffs.get(id);
+-      if (!wake || !manager.sendToBackground(id)) continue;
++      if (transport || !wake || !manager.sendToBackground(id)) continue;
+       foregroundHandoffs.delete(id);
+       wake();
+       sent++;
+@@ -1395,7 +1400,7 @@
+   function backgroundActionFor(record: AgentRecord, notify: (message: string) => void): ViewerBackgroundAction {
+     return {
+       // Registered while the run is live, removed the moment its call returns.
+-      available: () => foregroundHandoffs.has(record.id),
++      available: () => !transport && foregroundHandoffs.has(record.id),
+       send: () => {
+         if (sendForegroundToBackground([record.id]) > 0) notify(`Sent "${record.description}" to the background.`);
+       },
+@@ -2343,6 +2348,9 @@
+       };
+
+       // ---- Schedule: register a job, don't spawn now ----
++      if (transport && (params.schedule || (params.resume && runInBackground))) {
++        return textResult("Schedules and background resume are not supported by the isolated host.");
++      }
+       if (params.schedule) {
+         if (!isSchedulingEnabled()) {
+           return textResult("Scheduling is disabled in this project. Enable via /agents → Settings → Scheduling.");
+@@ -2391,6 +2399,7 @@
+         if (!existing || !isTopLevelAgent(existing)) {
+           return textResult(`Agent not found: "${params.resume}". It may have been cleaned up.`);
+         }
++        if ((existing as any).remoteSteer) return textResult("Isolated workers cannot resume in-process.");
+         if (!existing.session) {
+           return textResult(`Agent "${params.resume}" has no active session to resume.`);
+         }
+@@ -2508,6 +2517,7 @@
+         const origBgOnSession = bgCallbacks.onSessionCreated;
+         bgCallbacks.onSessionCreated = (session: any) => {
+           origBgOnSession(session);
++          observeWorker?.(session);
+           const rec = manager.getRecord(id);
+           if (rec?.outputFile) {
+             rec.outputCleanup = streamToOutputFile(session, rec.outputFile, id, ctx.cwd, transcriptAnchor(session));
+@@ -2537,6 +2547,7 @@
+         // event loop yields — onSessionCreated is async so this is safe.
+         const joinMode = resolveJoinMode(defaultJoinMode, true);
+         const record = manager.getRecord(id);
++        if (record && (record as any).remoteSteer) return backgroundResult(id, record);
+         if (record && joinMode) {
+           record.joinMode = joinMode;
+           record.toolCallId = toolCallId;
+@@ -3453,6 +3464,10 @@
+       if (!record || !isTopLevelAgent(record)) {
+         return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
+       }
++      if ((record as any).remoteSteer) {
++        const status = await (record as any).remoteSteer(params.message);
++        return textResult(`Steering ${status} for agent ${record.id}.`);
++      }
+       if (record.status !== "running") {
+         return textResult(`Agent "${params.agent_id}" is not running (status: ${record.status}). Cannot steer a non-running agent.`);
+       }
+--- a/src/cross-extension-rpc.ts
++++ b/src/cross-extension-rpc.ts
+@@ -300,6 +300,8 @@
+     events, "subagents:rpc:steer", ({ agentId, message }) => {
+       if (typeof message !== "string" || message.trim().length === 0) throw new Error("Steer message must be a non-empty string");
+       assertOwned(agentId);
++      const remote = (manager.getRecord(agentId) as any)?.remoteSteer;
++      if (remote) return remote(message).then((status: string) => ({ status }));
+       if (!manager.steer(agentId, message)) throw new Error("Agent is not running");
+     },
+   );
+@@ -325,6 +327,7 @@
+     const terminal = record.status !== "running" && record.status !== "queued";
+     return {
+       ...toSubagentInfo(record, now),
++      ...((record as any).remoteSteer ? { isolatedProcess: true } : {}),
+       ...(terminal && manager.isSettling(record.id) ? { settling: true } : {}),
+       ...(manager.isNotificationPending(record.id) ? { notificationPending: true } : {}),
+     };

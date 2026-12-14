@@ -355,15 +355,11 @@ function findParentSessionFile(sessionId: string): string | undefined {
 	return undefined;
 }
 
-/** Determine which provider the root session is on, without trusting child-side PI_MODEL. */
-/**
- * `parentSessionFile` is the routing session's own header field `parentSession`. pi-subagents sets it for every
- * child, and it is the only parent pointer a foreground child has: it runs in the parent's process, so
- * PI_SUBAGENT_PARENT_SESSION is never set for it and detection would fall back to the settings default.
- */
+/** Prefer the live shared-runtime lead, then a child header or runner ID. Never trust child-side PI_MODEL. */
 export function detectOrchestrator(
 	config: MultipassRouterConfig,
 	parentSessionFile?: string,
+	leadModel?: Model<Api>,
 ): OrchestratorIdentity | undefined {
 	const envValue = process.env.MULTIPASS_ROUTER_ORCHESTRATOR?.trim();
 	if (envValue) {
@@ -375,6 +371,9 @@ export function detectOrchestrator(
 	}
 	if (config.orchestrator?.provider) {
 		return { ...config.orchestrator, provider: config.orchestrator.provider, source: "config" };
+	}
+	if (leadModel && !isVirtualCatalogModel(leadModel)) {
+		return { provider: leadModel.provider, model: leadModel.id, source: "live-lead" };
 	}
 	const parentSession = process.env.PI_SUBAGENT_PARENT_SESSION?.trim();
 	const fromHeader = parentSessionFile && existsSync(parentSessionFile) ? parentSessionFile : undefined;
@@ -1219,40 +1218,29 @@ export default function (pi: ExtensionAPI): void {
 		}
 	});
 
-	// Foreground children never load the parent's extensions, so multipass/auto, a virtual model this file
-	// registers, did not exist there and every foreground worker failed with "model not found". Registering this
-	// file as a required child extension (pi-subagents keeps the registry on globalThis) loads it in every local
-	// child, foreground or background, for as long as the parent session lives.
-	let requiredChild: { dispose(): void } | undefined;
-	pi.on("session_start", async (_event, ctx) => {
-		requiredChild?.dispose();
-		requiredChild = undefined;
-		const sessionId = ctx.sessionManager.getSessionId();
-		if (!sessionId) return;
-		const agentDir = resolveAgentDir();
-		try {
-			const api = (await import(
-				join(agentDir, "npm", "node_modules", "pi-subagents", "bundle", "required-child-extensions.js")
-			)) as { registerRequiredChildExtensions(input: unknown): { dispose(): void } };
-			requiredChild = api.registerRequiredChildExtensions({
-				sessionId,
-				extensions: [{ id: "multipass-router", path: join(agentDir, "extensions", "multipass-router.ts") }],
-			});
-		} catch (error) {
-			// No pi-subagents, or another host already registered this session: background children still route.
-			writeRouteLog(loadConfigFile().log, {
-				ts: new Date().toISOString(),
-				reason: "required-child-extension",
-				error: String(error).slice(0, 200),
-			});
-		}
-	});
-	pi.on("session_shutdown", () => {
-		requiredChild?.dispose();
-		requiredChild = undefined;
+	// Tintinweb shares the lead's model runtime. Pi replaces a virtual model on duplicate
+	// registration, binding route() to the registering session (which may soon be disposed).
+	// Mark the manager only after its root-only ready event, independent of factory order.
+	const managerKey = Symbol.for("pi-subagents:manager");
+	const ownerKey = Symbol.for("multipass-router:tintinweb-manager");
+	const shared = globalThis as typeof globalThis & { [managerKey]?: object; [ownerKey]?: object };
+	const inherited = shared[managerKey] !== undefined && shared[managerKey] === shared[ownerKey];
+	let leadManager: object | undefined;
+	pi.events.on("subagents:ready", () => {
+		leadManager = shared[managerKey];
+		if (leadManager) shared[ownerKey] = leadManager;
 	});
 
-	pi.registerVirtualModel<MultipassRouteState>({
+	pi.on("session_start", (_event, ctx) => {
+		// An independent SDK session in this process may have its own registry.
+		if (inherited && !ctx.modelRegistry.find(VIRTUAL_PROVIDER, VIRTUAL_ID)) registerRouter();
+	});
+	pi.on("session_shutdown", () => {
+		if (leadManager && shared[ownerKey] === leadManager) delete shared[ownerKey];
+		leadManager = undefined;
+	});
+
+	const registerRouter = () => pi.registerVirtualModel<MultipassRouteState>({
 		provider: VIRTUAL_PROVIDER,
 		id: VIRTUAL_ID,
 		name: "Multipass Auto",
@@ -1280,17 +1268,19 @@ export default function (pi: ExtensionAPI): void {
 				}
 			};
 			const nowMs = Date.now();
+			const envExclude = process.env.MULTIPASS_ROUTER_EXCLUDE;
+			const orchestrator = config.excludeOrchestratorProvider
+				? detectOrchestrator(config, ctx.sessionManager.getHeader()?.parentSession, leadManager ? ctx.model : undefined)
+				: undefined;
+			const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
+			const excludes = withOrchestratorExclude(
+				config,
+				parseExcludeList(config.exclude, envExclude),
+				orchestrator,
+				usableAvailable,
+			);
 
 			try {
-				const envExclude = process.env.MULTIPASS_ROUTER_EXCLUDE;
-				const orchestrator = config.excludeOrchestratorProvider ? detectOrchestrator(config, ctx.sessionManager.getHeader()?.parentSession) : undefined;
-				const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
-				const excludes = withOrchestratorExclude(
-					config,
-					parseExcludeList(config.exclude, envExclude),
-					orchestrator,
-					usableAvailable,
-				);
 				const routeConfig = { ...config, exclude: excludes };
 				const chainCandidates = resolveChainCandidates(config.chain, usableAvailable, excludes);
 
@@ -1346,13 +1336,6 @@ export default function (pi: ExtensionAPI): void {
 			} catch (err) {
 				// Rule 6 safety net: try previous, then first credentialed chain entry,
 				// before surfacing a single-line error.
-				const usableAvailable = availableModels.filter((m) => isUsablePhysicalModel(m, hasAuth));
-				const excludes = withOrchestratorExclude(
-					config,
-					parseExcludeList(config.exclude, process.env.MULTIPASS_ROUTER_EXCLUDE),
-					config.excludeOrchestratorProvider ? detectOrchestrator(config, ctx.sessionManager.getHeader()?.parentSession) : undefined,
-					usableAvailable,
-				);
 				if (
 					isUsablePhysicalModel(request.previous?.model, hasAuth) &&
 					!isModelExcluded(request.previous.model, excludes)
@@ -1379,4 +1362,5 @@ export default function (pi: ExtensionAPI): void {
 			}
 		},
 	});
+	if (!inherited) registerRouter();
 }

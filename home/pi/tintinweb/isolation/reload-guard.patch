@@ -1,0 +1,11 @@
+--- a/reload-runtime.ts
++++ b/reload-runtime.ts
+@@ -70,6 +70,8 @@
+ 			const records = reply?.data?.[kind];
+ 			if (reply?.success !== true || !Array.isArray(records)) return finish("unknown");
+ 			for (const record of records) {
++				// Separate worker processes survive reload; only in-process work blocks it.
++				if (kind === "agents" && record?.isolatedProcess === true) continue;
+ 				if (record?.settling || record?.notificationPending) return finish("busy");
+ 				if (["queued", "running", "paused"].includes(record?.status)) return finish("busy");
+ 				if (!["completed", "steered", "aborted", "stopped", "error", "failed", "killed"].includes(record?.status)) {

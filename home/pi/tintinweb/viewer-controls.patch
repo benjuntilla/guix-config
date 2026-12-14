@@ -1,0 +1,529 @@
+diff --git a/src/ui/agents-menu.ts b/src/ui/agents-menu.ts
+index caaf638..21026e5 100644
+--- a/src/ui/agents-menu.ts
++++ b/src/ui/agents-menu.ts
+@@ -11,7 +11,7 @@
+ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { type ExtensionAPI, type ExtensionCommandContext, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
+-import { Container, type SettingItem, SettingsList, Spacer, Text } from "@earendil-works/pi-tui";
++import { Container, isKeyRelease, matchesKey, type SettingItem, SettingsList, Spacer, Text } from "@earendil-works/pi-tui";
+ import { buildNewAgentFile, disableInContent, enableInContent, isEmptyStub, locateAgentFile, personalAgentsDir, projectAgentsDir, serializeAgentFile } from "../agent-file-toggle.js";
+ import type { AgentManager } from "../agent-manager.js";
+ import { rowDescription, sourceIndicator, sourceLegend } from "../agent-source-badge.js";
+@@ -45,6 +45,21 @@ export interface AgentsMenuDeps {
+ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: ExtensionCommandContext): Promise<void> } {
+   const { pi, manager, scheduler, workflowMenuDeps, isWorkflowsEnabled, reloadCustomAgents, getModelLabel, viewAgentConversation, showSettings } = deps;
+ 
++  // These two menus are plain pickers, with no search field to lose j/k.
++  async function selectWithVimKeys(ctx: ExtensionCommandContext, title: string, labels: string[]) {
++    const remove = ctx.ui.onTerminalInput(data => {
++      if (isKeyRelease(data)) return undefined;
++      if (matchesKey(data, "j")) return { data: "\x1b[B" };
++      if (matchesKey(data, "k")) return { data: "\x1b[A" };
++      return undefined;
++    });
++    try {
++      return await ctx.ui.select(title, labels);
++    } finally {
++      remove();
++    }
++  }
++
+   async function showAgentsMenu(ctx: ExtensionCommandContext) {
+     reloadCustomAgents();
+     const allNames = getAllTypes();
+@@ -82,7 +97,7 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
+       ctx.ui.notify(noAgentsMsg, "info");
+     }
+ 
+-    const label = await ctx.ui.select("Agents", items.map(item => item.label));
++    const label = await selectWithVimKeys(ctx, "Agents", items.map(item => item.label));
+     const choice = items.find(item => item.label === label)?.value;
+     if (!choice) return;
+ 
+@@ -193,7 +208,7 @@ export function createAgentsMenu(deps: AgentsMenuDeps): { showAgentsMenu(ctx: Ex
+     // Numbered + item-paired. Two same-type agents spawned together with the
+     // same description render identically here, and resolving the choice by
+     // string match would open whichever came first.
+-    const row = await selectItem(ctx.ui, "Running agents", rows, ({ record: a, prefix }) => {
++    const row = await selectItem({ select: (title, labels) => selectWithVimKeys(ctx, title, labels) }, "Running agents", rows, ({ record: a, prefix }) => {
+       const dn = getDisplayName(a.type);
+       // No "(running)" suffix: the row already names the status.
+       const dur = formatElapsed((a.completedAt ?? Date.now()) - a.startedAt);
+diff --git a/src/ui/conversation-viewer.ts b/src/ui/conversation-viewer.ts
+index c9731f0..bf67356 100644
+--- a/src/ui/conversation-viewer.ts
++++ b/src/ui/conversation-viewer.ts
+@@ -6,7 +6,7 @@
+  */
+ 
+ import { type AgentSession, getMarkdownTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+-import { type Component, type Focusable, Input, Markdown, type MarkdownOptions, type MarkdownTheme, matchesKey, type OverlayOptions, ScrollView, type ScrollViewScrollbar, stripTerminalSequences, type TUI, type TuiMouseEvent, type TuiMouseEventResult, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
++import { type Component, type Focusable, Input, isKeyRelease, Markdown, type MarkdownOptions, type MarkdownTheme, matchesKey, type OverlayOptions, ScrollView, type ScrollViewScrollbar, stripTerminalSequences, type TUI, type TuiMouseEvent, type TuiMouseEventResult, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+ import { renderAgentName } from "../agent-color.js";
+ import { extractText } from "../context.js";
+ import type { AgentRecord, ViewerMarkdownMode } from "../types.js";
+@@ -192,6 +192,19 @@ function truncationNote(elided: number): string {
+   return `... (truncated, ${humanCount(elided)} more character${elided === 1 ? "" : "s"})`;
+ }
+ 
++export type ViewerDirection = -1 | 1;
++
++/** Cycle only through records whose conversation can actually be opened. */
++export function adjacentConversation(records: readonly AgentRecord[], id: string, direction: ViewerDirection): AgentRecord | undefined {
++  const openable = records.filter(record => record.session);
++  if (openable.length === 0) return undefined;
++  const index = openable.findIndex(record => record.id === id);
++  const next = index < 0
++    ? openable[direction === 1 ? 0 : openable.length - 1]
++    : openable[(index + direction + openable.length) % openable.length];
++  return next.id === id ? undefined : next;
++}
++
+ export class ConversationViewer implements Component, Focusable {
+   private scrollOffset = 0;
+   private autoScroll = true;
+@@ -206,8 +219,12 @@ export class ConversationViewer implements Component, Focusable {
+   private unsubscribe: (() => void) | undefined;
+   private lastInnerW = 0;
+   private closed = false;
+-  /** Two-press confirm guard for the stop key, so a stray key can't kill the agent. */
++  /** Shift+S opens the prompt; a different key (y) confirms. */
+   private stopArmed = false;
++  private searchInput: Input | undefined;
++  private searchQuery = "";
++  private searchRow: number | undefined;
++  private searchMiss = false;
+   private keys: ViewerKeys;
+   /** Steering composer — present while the user is typing a message to the agent. */
+   private composer: Input | undefined;
+@@ -270,6 +287,8 @@ export class ConversationViewer implements Component, Focusable {
+      * affordance (history views).
+      */
+     private onBackground?: ViewerBackgroundAction,
++    /** Open the previous (-1) or next (+1) conversation in the owner's roster. */
++    private onSwitch?: (direction: ViewerDirection) => void,
+   ) {
+     this.fullscreen = tui.mode === "fullscreen";
+     this.markdownTheme = resolveMarkdownTheme(theme);
+@@ -288,16 +307,27 @@ export class ConversationViewer implements Component, Focusable {
+   }
+ 
+   handleInput(data: string): void {
+-    if (this.closed) return;
+-    if (this.fullscreen && (this.keys.bottom(data) || (!this.composer && matchesKey(data, "end")))) {
+-      this.jumpToLatest();
++    if (this.closed || isKeyRelease(data)) return;
++    // Text entry owns every key, including navigation and stop shortcuts.
++    const input = this.composer ?? this.searchInput;
++    if (input) {
++      input.handleInput(data);
++      this.tui.requestRender();
+       return;
+     }
+-    // While composing a steer message, the input owns all keys (Enter sends,
+-    // Esc cancels — both wired in openComposer()). Editing keys flow through.
+-    if (this.composer) {
+-      this.composer.handleInput(data);
++
++    if (this.stopArmed) {
++      this.stopArmed = false;
+       this.tui.requestRender();
++      if (matchesKey(data, "y")) {
++        if (this.isStoppable()) this.onStop?.();
++        return;
++      }
++      if (matchesKey(data, "escape") || matchesKey(data, "shift+s")) return;
++    }
++
++    if (this.fullscreen && (this.keys.bottom(data) || matchesKey(data, "end"))) {
++      this.jumpToLatest();
+       return;
+     }
+ 
+@@ -307,11 +337,8 @@ export class ConversationViewer implements Component, Focusable {
+       return;
+     }
+ 
+-    // Enter opens the steering composer (only while the agent can still be
+-    // steered) — then type + Enter sends, Esc or an empty submit returns. When
+-    // not steerable, fall through so the key still disarms a pending stop.
++    // Enter opens the steering composer only while the agent can be steered.
+     if (matchesKey(data, "enter") && this.canSteer()) {
+-      this.stopArmed = false;
+       this.openComposer();
+       return;
+     }
+@@ -320,24 +347,26 @@ export class ConversationViewer implements Component, Focusable {
+     // the transition is one-way but keeps the agent working, so a stray key
+     // costs a notification rather than the run.
+     if (matchesKey(data, "b") && this.canSendToBackground()) {
+-      this.stopArmed = false;
+       this.onBackground?.send();
+       this.tui.requestRender();
+       return;
+     }
+ 
+-    // Stop/abort the agent (only while it can still be stopped). Two-press:
+-    // first "x" arms, second confirms — any other key disarms.
+-    if (matchesKey(data, "x")) {
+-      if (this.isStoppable()) {
+-        if (this.stopArmed) {
+-          this.stopArmed = false;
+-          this.onStop?.();
+-        } else {
+-          this.stopArmed = true;
+-        }
+-        this.tui.requestRender();
+-      }
++    if (matchesKey(data, "shift+s") && this.isStoppable()) {
++      this.stopArmed = true;
++      this.tui.requestRender();
++      return;
++    }
++    if (matchesKey(data, "/")) {
++      this.openSearch();
++      return;
++    }
++    if (this.searchQuery && (matchesKey(data, "n") || matchesKey(data, "shift+n"))) {
++      this.findSearchMatch(matchesKey(data, "n") ? 1 : -1);
++      return;
++    }
++    if (this.onSwitch && (matchesKey(data, "[") || matchesKey(data, "]"))) {
++      this.onSwitch(matchesKey(data, "[") ? -1 : 1);
+       return;
+     }
+ 
+@@ -345,18 +374,15 @@ export class ConversationViewer implements Component, Focusable {
+     // Markdown rendering safe to default on: a result the renderer reshapes
+     // (a diff, an indented log, a `#`-commented script) is one key from verbatim.
+     if (matchesKey(data, "m")) {
+-      this.stopArmed = false;
+       const next = MARKDOWN_MODES[(MARKDOWN_MODES.indexOf(this.markdownMode()) + 1) % MARKDOWN_MODES.length];
+       this.markdownModeOverride = next;
+       this.onMarkdownMode?.(next);
+       this.tui.requestRender();
+       return;
+     }
+-    if (this.stopArmed) this.stopArmed = false;
+ 
+-    // Unfold tool output — the same key, and the same meaning, as in the main
+-    // transcript. It is what the renderers' own elision notices refer to.
+-    if (this.keys.expand(data)) {
++    // Keep Pi's expand key (which renderer elision notices refer to) as an alias.
++    if (matchesKey(data, "x") || this.keys.expand(data)) {
+       this.toolsExpanded = !this.toolsExpanded;
+       for (const block of this.toolBlocks.values()) {
+         block.component.setExpanded(this.toolsExpanded);
+@@ -366,14 +392,16 @@ export class ConversationViewer implements Component, Focusable {
+       return;
+     }
+ 
++    const up = matchesKey(data, "k") || this.keys.scrollUp(data);
++    const down = matchesKey(data, "j") || this.keys.scrollDown(data);
+     const totalLines = this.buildContentLines(this.lastInnerW).length;
+     const viewportHeight = this.viewportHeight();
+     if (this.fullscreen) {
+       this.scrollView.updateLayout(totalLines, viewportHeight, () => {
+         if (!this.closed) this.tui.requestRender();
+       });
+-      if (this.keys.scrollUp(data)) this.scrollView.scrollBy(-1);
+-      else if (this.keys.scrollDown(data)) this.scrollView.scrollBy(1);
++      if (up) this.scrollView.scrollBy(-1);
++      else if (down) this.scrollView.scrollBy(1);
+       else if (this.keys.pageUp(data)) this.scrollView.scrollBy(-viewportHeight);
+       else if (this.keys.pageDown(data)) this.scrollView.scrollBy(viewportHeight);
+       else if (this.keys.top(data) || matchesKey(data, "home")) this.scrollView.scrollToStart();
+@@ -381,10 +409,10 @@ export class ConversationViewer implements Component, Focusable {
+     }
+     const maxScroll = Math.max(0, totalLines - viewportHeight);
+ 
+-    if (this.keys.scrollUp(data)) {
++    if (up) {
+       this.scrollOffset = Math.max(0, this.scrollOffset - 1);
+       this.autoScroll = this.scrollOffset >= maxScroll;
+-    } else if (this.keys.scrollDown(data)) {
++    } else if (down) {
+       this.scrollOffset = Math.min(maxScroll, this.scrollOffset + 1);
+       this.autoScroll = this.scrollOffset >= maxScroll;
+     } else if (this.keys.pageUp(data)) {
+@@ -400,6 +428,53 @@ export class ConversationViewer implements Component, Focusable {
+       this.scrollOffset = maxScroll;
+       this.autoScroll = true;
+     }
++    this.tui.requestRender();
++  }
++
++  private openSearch(): void {
++    const input = new Input();
++    input.setValue(this.searchQuery);
++    input.onSubmit = value => {
++      this.searchInput = undefined;
++      this.searchQuery = value.trim();
++      this.searchRow = undefined;
++      this.searchMiss = false;
++      if (this.searchQuery) this.findSearchMatch(1);
++    };
++    input.onEscape = () => { this.searchInput = undefined; };
++    this.searchInput = input;
++    this.tui.requestRender();
++  }
++
++  private matchesSearch(line: string): boolean {
++    return stripTerminalSequences(line).toLowerCase().includes(this.searchQuery.toLowerCase());
++  }
++
++  private findSearchMatch(direction: ViewerDirection): void {
++    const lines = this.buildContentLines(this.lastInnerW);
++    const viewport = this.fullscreen ? this.scrollView.scrollTop : this.scrollOffset;
++    const previous = this.searchRow;
++    const from = previous !== undefined && previous < lines.length && this.matchesSearch(lines[previous])
++      ? previous + direction : viewport;
++    this.searchRow = undefined;
++    this.searchMiss = true;
++    for (let i = 0; i < lines.length; i++) {
++      const index = ((from + i * direction) % lines.length + lines.length) % lines.length;
++      if (!this.matchesSearch(lines[index])) continue;
++      const height = this.viewportHeight();
++      const top = Math.max(0, Math.min(index - Math.floor(height / 2), lines.length - height));
++      this.searchRow = index;
++      this.searchMiss = false;
++      if (this.fullscreen) {
++        this.scrollView.updateLayout(lines.length, height, () => this.tui.requestRender());
++        this.scrollView.scrollTo(top);
++      } else {
++        this.autoScroll = false;
++        this.scrollOffset = top;
++      }
++      break;
++    }
++    this.tui.requestRender();
+   }
+ 
+   private jumpToLatest(): void {
+@@ -565,7 +640,9 @@ export class ConversationViewer implements Component, Focusable {
+           scrollbar = th.fg("scrollbarTrack", "│");
+         }
+       }
+-      lines.push(row(visible[i] ?? "", scrollbar));
++      const line = visible[i] ?? "";
++      const selected = this.searchQuery && visibleStart + i === this.searchRow && this.matchesSearch(line);
++      lines.push(row(selected ? `\x1b[7m${stripTerminalSequences(line)}\x1b[27m` : line, scrollbar));
+     }
+ 
+     // Keep the divider pinned above the footer, with the jump control centered
+@@ -582,7 +659,11 @@ export class ConversationViewer implements Component, Focusable {
+     } else {
+       lines.push(hrMid);
+     }
+-    if (this.composer) {
++    if (this.searchInput) {
++      this.searchInput.focused = this.focused;
++      lines.push(row(this.searchInput.render(innerW)[0] ?? ""));
++      lines.push(row(th.fg("accent", "Search") + th.fg("dim", " · Enter find · Esc cancel")));
++    } else if (this.composer) {
+       // Composer row: the Input renders its own `> ` prompt and cursor.
+       this.composer.focused = this.focused;
+       lines.push(row(this.composer.render(innerW)[0] ?? ""));
+@@ -592,37 +673,22 @@ export class ConversationViewer implements Component, Focusable {
+       const composeGap = Math.max(1, innerW - visibleWidth(composeLeft) - visibleWidth(composeHint));
+       lines.push(row(composeLeft + " ".repeat(composeGap) + composeHint));
+     } else {
+-      // Actions on the left, navigation on the right. The scroll hint keeps its
+-      // full key list so the less-obvious bindings stay discoverable; it leads
+-      // the right group so "Esc close" is the only part that truncates first.
+-      const sep = th.fg("dim", " · ");
+-      if (this.canSteer()) footerActions.push({ label: "Enter steer", key: "\r" });
+-      // Abbreviated for the same reason as the Markdown group below.
+-      if (this.canSendToBackground()) footerActions.push({ label: "b bg", key: "b" });
+-      if (this.isStoppable()) {
+-        footerActions.push({ label: this.stopArmed ? "x again to STOP" : "x stop", key: "x" });
++      const switchHint = this.onSwitch ? " · [/] agents" : "";
++      const searchHint = this.searchQuery
++        ? ` · ${this.searchMiss ? "No match: " : "Find: "}${this.searchQuery}`
++        : "";
++      lines.push(row(th.fg("dim", `j/k scroll · / find · n/N matches${switchHint}${searchHint}`)));
++      if (this.stopArmed) {
++        lines.push(row(th.fg("error", "Stop this agent? y confirms · Esc cancels")));
++      } else {
++        if (this.canSteer()) footerActions.push({ label: "Enter steer", key: "\r" });
++        footerActions.push({ label: "x tools", key: "x" });
++        if (this.isStoppable()) footerActions.push({ label: "S stop", key: "S" });
++        if (this.canSendToBackground()) footerActions.push({ label: "b bg", key: "b" });
++        footerActions.push({ label: `m ${MARKDOWN_MODE_LABELS[this.markdownMode()]}`, key: "m" });
++        footerActions.push({ label: "Esc close", key: "\x1b" });
++        lines.push(row(th.fg("dim", footerActions.map(action => action.label).join(" · "))));
+       }
+-      // Abbreviated (`raw`/`md`/`md+`) because the idle footer is already full
+-      // at 80 columns with steer + stop present, and this group has no
+-      // degradation step below "drop the line-count readout".
+-      footerActions.push({ label: `m ${MARKDOWN_MODE_LABELS[this.markdownMode()]}`, key: "m" });
+-      const actions = footerActions.map(a => th.fg(a.key === "x" && this.stopArmed ? "error" : "dim", a.label));
+-      footerActions.push({ label: "Esc close", key: "\x1b" });
+-      const footerRight = th.fg("dim", "↑↓ scroll · PgUp/PgDn or Shift+↑↓ · Esc close");
+-
+-      // Prepend the line-count/scroll-% readout only when there's spare width —
+-      // it's the first thing dropped so it never crowds out the hints.
+-      const scrollPct = contentLines.length <= viewportHeight
+-        ? "100%"
+-        : `${Math.round(((visibleStart + viewportHeight) / contentLines.length) * 100)}%`;
+-      const count = th.fg("dim", `${contentLines.length} lines · ${scrollPct}`);
+-      const withCount = [count, ...actions].join(sep);
+-      const footerLeft = visibleWidth(withCount) + visibleWidth(footerRight) + 1 <= innerW
+-        ? withCount
+-        : actions.join(sep);
+-
+-      const footerGap = Math.max(1, innerW - visibleWidth(footerLeft) - visibleWidth(footerRight));
+-      lines.push(row(footerLeft + " ".repeat(footerGap) + footerRight));
+     }
+     if (!this.fullscreen) {
+       lines.push(hrBot);
+@@ -756,8 +822,8 @@ export class ConversationViewer implements Component, Focusable {
+   }
+ 
+   private chromeLines(): number {
+-    // The composer adds one row above the footer hint while it's open.
+-    return CHROME_LINES_BASE - (this.fullscreen ? 2 : 0) + (this.invocationLine() ? 1 : 0) + (this.composer ? 1 : 0);
++    // Two footer rows, including the keyboard hints or the active input.
++    return CHROME_LINES_BASE + 1 - (this.fullscreen ? 2 : 0) + (this.invocationLine() ? 1 : 0);
+   }
+ 
+   private invocationLine(): string | undefined {
+diff --git a/src/ui/fleet-list.ts b/src/ui/fleet-list.ts
+index e098263..c020ab7 100644
+--- a/src/ui/fleet-list.ts
++++ b/src/ui/fleet-list.ts
+@@ -22,7 +22,7 @@ import { getLifetimeCost, getLifetimeTotal } from "../usage.js";
+ import { formatElapsedCompact } from "../workflow/progress.js";
+ import { agentTree } from "./agent-tree.js";
+ import { type AgentActivity, buildInvocationTags, formatCost, type Theme } from "./agent-widget.js";
+-import { ConversationViewer, getConversationOverlayOptions, type ViewerBackgroundAction } from "./conversation-viewer.js";
++import { adjacentConversation, ConversationViewer, getConversationOverlayOptions, type ViewerBackgroundAction } from "./conversation-viewer.js";
+ 
+ /** Widget key for the below-editor fleet list. */
+ const FLEET_KEY = "fleet";
+@@ -162,7 +162,7 @@ export class FleetList {
+   private viewingWorkflowId: string | undefined;
+ 
+   constructor(
+-    private manager: AgentManager,
++    private manager: Pick<AgentManager, "listAgents" | "abort" | "steer">,
+     private agentActivity: Map<string, AgentActivity>,
+     /**
+      * Read live at render time. Whether each row shows an estimated cost after
+@@ -441,16 +441,16 @@ export class FleetList {
+       return undefined;
+     }
+ 
+-    // Active — arrows navigate, Enter opens, Esc / Up-past-top exits. Resolve
++    // Active — arrows or j/k navigate, Enter opens, Esc / Up-past-top exits. Resolve
+     // first: the roster may have changed since the last tick's update().
+     this.clampSelection();
+-    if (matchesKey(data, "down")) {
++    if (matchesKey(data, "down") || matchesKey(data, "j")) {
+       const max = this.roster().length - 1;
+       this.selectedIndex = Math.min(max, this.selectedIndex + 1);
+       this.update();
+       return { consume: true };
+     }
+-    if (matchesKey(data, "up")) {
++    if (matchesKey(data, "up") || matchesKey(data, "k")) {
+       if (this.selectedIndex === 0) { this.deactivate(); return { consume: true }; }
+       this.selectedIndex -= 1;
+       this.update();
+@@ -535,45 +535,50 @@ export class FleetList {
+       );
+       return;
+     }
+-    const record = entry.record;
+-    if (!this.ui) return;
+-    if (!record.session) {
+-      this.ui.notify(`Agent is ${record.status} — no session available.`, "info");
++    void this.showConversation(entry.record).catch(() => this.ui?.notify("Could not open agent conversation.", "warning"));
++  }
++
++  /** Open this roster's viewer, also callable by an extension owning the list. */
++  async showConversation(initial: AgentRecord): Promise<void> {
++    const ui = this.ui;
++    if (!ui || this.viewingAgentId || this.viewingWorkflowId) return;
++    if (!initial.session) {
++      ui.notify(`Agent is ${initial.status} — no session available.`, "info");
+       return;
+     }
+-    const session = record.session;
+-    const activity = this.agentActivity.get(record.id);
+-    this.viewingAgentId = record.id;
+-    let overlayOptions = getConversationOverlayOptions({ mode: "regular" });
+-
+-    void this.ui.custom<undefined>(
+-      (tui, theme, keybindings, done) => {
+-        overlayOptions = getConversationOverlayOptions(tui);
+-        this.viewerClose = () => done(undefined);
+-        return new ConversationViewer(
+-          tui,
+-          session,
+-          record,
+-          activity,
+-          theme,
+-          done,
+-          () => {
+-            if (this.manager.abort(record.id)) this.ui?.notify(`Stopped "${record.description}".`, "info");
++
++    try {
++      let next: AgentRecord | undefined = initial;
++      while (this.ui === ui && next?.session) {
++        const record: AgentRecord = next;
++        const session = next.session;
++        this.viewingAgentId = record.id;
++        let overlayOptions = getConversationOverlayOptions({ mode: "regular" });
++        next = await ui.custom<AgentRecord | undefined>(
++          (tui, theme, keybindings, done) => {
++            overlayOptions = getConversationOverlayOptions(tui);
++            this.viewerClose = () => done(undefined);
++            return new ConversationViewer(
++              tui, session, record, this.agentActivity.get(record.id), theme, done,
++              () => {
++                if (this.manager.abort(record.id)) ui.notify(`Stopped "${record.description}".`, "info");
++              },
++              keybindings,
++              (message: string) => this.manager.steer(record.id, message),
++              this.showCost(), this.viewerMarkdown, this.onViewerMarkdown, this.scrollbarMode(),
++              this.backgroundAction?.(record, message => ui.notify(message, "info")),
++              direction => {
++                const neighbor = adjacentConversation(this.agentEntries().map(entry => entry.record), record.id, direction);
++                if (neighbor) done(neighbor);
++              },
++            );
+           },
+-          keybindings,
+-          (message: string) => this.manager.steer(record.id, message),
+-          this.showCost(),
+-          this.viewerMarkdown,
+-          this.onViewerMarkdown,
+-          this.scrollbarMode(),
+-          this.backgroundAction?.(record, message => this.ui?.notify(message, "info")),
++          { overlay: true, overlayOptions: () => overlayOptions },
+         );
+-      },
+-      {
+-        overlay: true,
+-        overlayOptions: () => overlayOptions,
+-      },
+-    ).then(() => this.clearViewer(), () => this.clearViewer());
++      }
++    } finally {
++      if (this.ui === ui) this.clearViewer();
++    }
+   }
+ 
+   /** Reset overlay state and return to the list (on close, auto-close, or error). */
+@@ -609,7 +614,7 @@ export class FleetList {
+     const cursor = this.hoverIndex ?? (this.active ? sel : undefined);
+ 
+     const hint = this.active
+-      ? "↑↓ select · enter view · esc back"
++      ? "↑↓/jk select · enter view · esc back"
+       : "esc to interrupt · ← for agents · ↓ to manage";
+     const lines: string[] = [];
+     const lineRoster: (number | undefined)[] = [];

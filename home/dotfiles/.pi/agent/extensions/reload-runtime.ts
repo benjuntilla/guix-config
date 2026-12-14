@@ -1,186 +1,86 @@
 /**
- * Global interactive TUI reload tool for Pi 1.6.1.
- * Tool reloads are dispatched after the turn settles; a nonce-bound command
- * performs the reload. Only an explicitly requested tool reload resumes work.
+ * /ben-reload and the reload_runtime tool. A tool cannot reload mid-turn, so it
+ * ends the turn and agent_settled dispatches the command, as in Pi's
+ * reload-runtime example. Both refuse while in-process Tintinweb work would be
+ * aborted by the reload.
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 
-const TOOL_NAME = "reload_runtime";
-const COMMAND = "reload-runtime";
-const HANDOFF_KEY = Symbol.for("swarm-66.reload-runtime.handoffs");
-
-interface PendingReload {
-	sessionId: string;
-	sessionFile: string;
-	originLeaf?: string;
-	resume: boolean;
-}
-
-interface Handoff {
-	sessionId: string;
-	sessionFile: string;
-	checkpointLeaf: string;
-}
-
-function isSubagentProcess(): boolean {
-	return Boolean(
-		process.env.PI_SUBAGENT_CHILD ||
-			process.env.PI_SUBAGENT_PARENT_SESSION ||
-			process.env.PI_SUBAGENT_RUNNER_PID,
-	);
-}
-
-function isEligibleTui(ctx: ExtensionContext | undefined): boolean {
-	return Boolean(ctx && ctx.mode === "tui" && !isSubagentProcess());
-}
-
-function sessionId(ctx: ExtensionContext): string | undefined {
-	const id = ctx.sessionManager.getSessionId();
-	return typeof id === "string" && id.length > 0 ? id : undefined;
-}
-
-function sessionFile(ctx: ExtensionContext): string | undefined {
-	const file = ctx.sessionManager.getSessionFile();
-	return typeof file === "string" && file.length > 0 ? file : undefined;
-}
-
-function leafId(ctx: ExtensionContext): string | undefined {
-	const id = ctx.sessionManager.getLeafId();
-	return typeof id === "string" && id.length > 0 ? id : undefined;
-}
-
-function handoffs(): Map<string, Handoff> {
-	const root = globalThis as any;
-	return (root[HANDOFF_KEY] ??= new Map<string, Handoff>());
+// Tintinweb aborts its in-process workers on session_shutdown, including reload.
+// Check both lists: a workflow can be running between agents, and a finished
+// agent may still have a tool unwinding or a completion waiting in the outbox.
+type Activity = "busy" | "idle" | "unknown";
+function checkActivity(pi: ExtensionAPI, kind: "agents" | "workflows"): Promise<Activity> {
+	const channel = kind === "agents" ? "subagents:rpc:list" : "subagents:rpc:workflow_list";
+	const requestId = randomUUID();
+	return new Promise((resolve) => {
+		const unsubscribe = pi.events.on(`${channel}:reply:${requestId}`, (raw) => {
+			const reply = raw as { success?: boolean; data?: Record<string, unknown> } | undefined;
+			const records = reply?.data?.[kind];
+			if (reply?.success !== true || !Array.isArray(records)) return finish("unknown");
+			for (const record of records) {
+				// Separate worker processes survive reload; only in-process work blocks it.
+				if (kind === "agents" && record?.isolatedProcess === true) continue;
+				if (record?.settling || record?.notificationPending) return finish("busy");
+				if (["queued", "running", "paused"].includes(record?.status)) return finish("busy");
+				if (!["completed", "steered", "aborted", "stopped", "error", "failed", "killed"].includes(record?.status)) {
+					return finish("unknown");
+				}
+			}
+			finish("idle");
+		});
+		const timer = setTimeout(() => finish("unknown"), 500);
+		function finish(result: Activity) {
+			clearTimeout(timer);
+			unsubscribe();
+			resolve(result);
+		}
+		pi.events.emit(channel, { requestId });
+	});
 }
 
 export default function (pi: ExtensionAPI) {
-	let pending: PendingReload | null = null;
-	let armed: { nonce: string; reload: PendingReload; settledLeaf: string } | null = null;
-	let registered = false;
+	let tintinwebReady = false;
+	pi.events.on("subagents:ready", () => { tintinwebReady = true; });
+	pi.on("session_shutdown", () => { tintinwebReady = false; });
 
-	pi.on("session_start", (event, ctx) => {
-		pending = null;
-		armed = null;
-		if (!isEligibleTui(ctx)) return;
-
-		if (event.reason === "reload") {
-			const id = sessionId(ctx);
-			const file = sessionFile(ctx);
-			const leaf = leafId(ctx);
-			if (id && file && leaf) {
-				for (const [nonce, handoff] of handoffs()) {
-					if (
-						handoff.sessionId === id &&
-						handoff.sessionFile === file &&
-						handoff.checkpointLeaf === leaf
-					) {
-						handoffs().delete(nonce);
-						setImmediate(() => {
-							if (
-								isEligibleTui(ctx) &&
-								ctx.isIdle() &&
-								!ctx.hasPendingMessages() &&
-								sessionId(ctx) === id &&
-								sessionFile(ctx) === file &&
-								leafId(ctx) === leaf
-							) {
-								pi.sendUserMessage(
-									"Continue the already-authorized pending task from the existing checkpoint; do not replay completed actions.",
-								);
-							}
-						});
-						break;
-					}
-				}
-			}
+	async function reloadBlocker(): Promise<string | undefined> {
+		if (!tintinwebReady) return;
+		const states = await Promise.all([checkActivity(pi, "agents"), checkActivity(pi, "workflows")]);
+		if (states.includes("busy")) {
+			return "Reload skipped: wait for subagents, workflows and their notifications to finish, then retry.";
 		}
+		if (states.includes("unknown")) return "Reload skipped: could not verify subagent and workflow status.";
+	}
 
-		if (registered) return;
-		registered = true;
+	pi.registerCommand("ben-reload", {
+		description: "Reload extensions, skills, prompts, themes, and context files",
+		handler: async (_args, ctx) => {
+			// Recheck at dispatch: new work may have started since the tool call.
+			const blocker = await reloadBlocker();
+			if (blocker) return ctx.ui.notify(blocker, "warning");
+			await ctx.reload();
+		},
+	});
 
-		pi.registerCommand(COMMAND, {
-			description: "Reload extensions, skills, prompts, themes, and context files",
-			handler: async (args, cmdCtx) => {
-				if (!isEligibleTui(cmdCtx)) return;
-
-				const nonce = args.trim();
-				if (!nonce) {
-					pending = null;
-					armed = null;
-					await cmdCtx.reload();
-					return;
-				}
-
-				const request = armed;
-				if (!request || nonce !== request.nonce) return;
-
-				if (
-					!cmdCtx.isIdle() ||
-					cmdCtx.hasPendingMessages() ||
-					sessionId(cmdCtx) !== request.reload.sessionId ||
-					sessionFile(cmdCtx) !== request.reload.sessionFile ||
-					leafId(cmdCtx) !== request.settledLeaf
-				) {
-					armed = null;
-					return;
-				}
-
-				armed = null;
-				let handoffKey: string | undefined;
-				if (request.reload.resume) {
-					const checkpointLeaf = leafId(cmdCtx);
-					if (!checkpointLeaf) return;
-					handoffKey = nonce;
-					handoffs().set(handoffKey, {
-						sessionId: request.reload.sessionId,
-						sessionFile: request.reload.sessionFile,
-						checkpointLeaf,
-					});
-				}
-
-				try {
-					await cmdCtx.reload();
-				} finally {
-					if (handoffKey) handoffs().delete(handoffKey);
-				}
-			},
-		});
-
+	let reloadRequested = false;
+	// Interactive sessions only: never offer the tool to subagent sessions.
+	pi.on("session_start", (_event, ctx) => {
+		reloadRequested = false;
+		if (ctx.mode !== "tui" || pi.getAllTools().some((t) => t.name === "reload_runtime")) return;
 		pi.registerTool({
-			name: TOOL_NAME,
+			name: "reload_runtime",
 			label: "Reload Runtime",
 			description:
 				"Reload extensions, skills, prompts, themes, and context files after this turn settles. Call only when the user explicitly asks to reload.",
-			parameters: Type.Object({ resume: Type.Optional(Type.Boolean()) }),
-			async execute(_toolCallId, params, _signal, _onUpdate, toolCtx) {
-				if (!isEligibleTui(toolCtx)) {
-					return {
-						content: [{ type: "text", text: "Reload runtime is only available in interactive TUI sessions." }],
-						details: {},
-						isError: true,
-					};
-				}
-
-				const id = sessionId(toolCtx);
-				const file = sessionFile(toolCtx);
-				if (!id || !file || pending || armed) {
-					return {
-						content: [{ type: "text", text: "Reload cannot be scheduled for this session." }],
-						details: {},
-						isError: true,
-					};
-				}
-
-				pending = {
-					sessionId: id,
-					sessionFile: file,
-					originLeaf: leafId(toolCtx),
-					resume: params.resume !== false,
-				};
+			parameters: Type.Object({}),
+			async execute() {
+				const blocker = await reloadBlocker();
+				if (blocker) return { content: [{ type: "text", text: blocker }], details: {}, isError: true };
+				reloadRequested = true;
 				return {
 					content: [{ type: "text", text: "Reload requested. Pi reloads after this response." }],
 					details: {},
@@ -190,33 +90,9 @@ export default function (pi: ExtensionAPI) {
 		});
 	});
 
-	pi.on("agent_settled", (_event, ctx) => {
-		const request = pending;
-		pending = null;
-		if (
-			!request ||
-			!isEligibleTui(ctx) ||
-			!ctx.isIdle() ||
-			ctx.hasPendingMessages() ||
-			sessionId(ctx) !== request.sessionId ||
-			sessionFile(ctx) !== request.sessionFile ||
-			!request.originLeaf
-		) return;
-
-		const branch = ctx.sessionManager.getBranch();
-		const originIndex = branch.findIndex((entry) => entry.id === request.originLeaf);
-		if (originIndex < 0) return;
-		if (
-			branch.slice(originIndex + 1).some(
-				(entry) => entry.type === "message" && entry.message.role === "user",
-			)
-		) return;
-
-		const settledLeaf = leafId(ctx);
-		if (!settledLeaf) return;
-
-		const nonce = randomUUID();
-		armed = { nonce, reload: request, settledLeaf };
-		pi.sendUserMessage(`/${COMMAND} ${nonce}`, { expandPromptTemplates: true });
+	pi.on("agent_settled", () => {
+		if (!reloadRequested) return;
+		reloadRequested = false;
+		pi.sendUserMessage("/ben-reload", { expandPromptTemplates: true });
 	});
 }

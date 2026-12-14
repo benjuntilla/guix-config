@@ -1,0 +1,32 @@
+--- a/src/agent-runner.ts
++++ b/src/agent-runner.ts
+@@ -1044,9 +1044,8 @@
+   // suppresses handler binding and tool registration; it is not a sandbox.
+   const excludeNames = new Set((excludeExtensions ?? []).map((n) => n.toLowerCase()));
+   const hasExcludes = excludeNames.size > 0;
+-  // The override filters loaded extensions down to `keepNames` minus `excludeNames`.
+-  // It's only needed when we're neither loading everything without excludes
+-  // (`extensions: true` or a `"*"` wildcard) nor nothing (`noExtensions`).
++  // Keep background task UI and shutdown hooks in the parent, even for
++  // built-in agents with extensions: true. This is not a user-supplied exclude.
+   const loadAll = extensions === true || extensionsSpec?.wildcard === true;
+   const additionalExtensionPaths = extensionsSpec?.paths.length ? extensionsSpec.paths : undefined;
+   // Pre-filter discovered set, captured by the override — the exclude-typo warning
+@@ -1054,7 +1053,7 @@
+   // an exclude *succeeding*).
+   let discoveredNames: Set<string> | undefined;
+   const extensionsOverride: ((base: LoadExtensionsResult) => LoadExtensionsResult) | undefined =
+-    noExtensions || (loadAll && !hasExcludes)
++    noExtensions
+       ? undefined
+       : (base) => {
+           discoveredNames = new Set(base.extensions.flatMap((e) => extensionCanonicalNames(e.path)));
+@@ -1063,6 +1062,8 @@
+             extensions: base.extensions.filter((e) => {
+               if (e.path === `<inline:${SCOPE_GATE_NAME}>`) return true; // ours, not the agent's
+               const canons = extensionCanonicalNames(e.path);
++              // 2.6.10's dist/package.json hides the root manifest from extensionCanonicalNames.
++              if (canons.includes("pi-background-tasks") || e.path.includes(`${sep}pi-background-tasks${sep}`)) return false;
+               if (canons.some((n) => excludeNames.has(n))) return false; // exclude wins
+               return loadAll || canons.some((n) => keepNames.has(n));
+             }),

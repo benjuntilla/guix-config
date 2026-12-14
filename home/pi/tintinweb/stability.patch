@@ -1,0 +1,45 @@
+--- a/src/agent-manager.ts
++++ b/src/agent-manager.ts
+@@ -375,19 +375,25 @@
+  * extension armed in `session_start` leaks once per spawn, and its next tick throws
+  * `assertActive()` from a bare timer callback — an uncaughtException that kills pi (#242).
+  */
+-async function shutdownChildSession(session: AgentSession | undefined): Promise<void> {
++async function shutdownChildSession(session: AgentSession | undefined, evicting = false): Promise<void> {
+   try {
+     const runner = session?.extensionRunner;
+     // Optional all the way down: on a pi without the getter, or a stubbed session from a
+     // partial `onSessionCreated`, skip the emit — the same degrade as before this fix.
+     if (runner?.hasHandlers?.("session_shutdown")) {
+-      // Raced, not awaited outright. `emit` runs every handler serially with no timeout of
+-      // its own, and dispose() is reached from pi's own `session_shutdown` with the TUI
+-      // already torn down — one hung handler would leave a dead terminal.
+-      await Promise.race([
+-        runner.emit({ type: "session_shutdown", reason: "quit" }),
+-        new Promise<void>(resolve => setTimeout(resolve, CHILD_SHUTDOWN_TIMEOUT_MS).unref()),
+-      ]);
++      const shutdown = runner.emit({ type: "session_shutdown", reason: "quit" });
++      // removeRecord runs in the background. Invalidating the context mid-emit
++      // strands later handlers (and their timers). Only quit needs a deadline.
++      if (evicting) await shutdown;
++      else {
++        let timer: ReturnType<typeof setTimeout> | undefined;
++        try {
++          await Promise.race([shutdown, new Promise<void>(resolve => {
++            timer = setTimeout(resolve, CHILD_SHUTDOWN_TIMEOUT_MS);
++            timer.unref();
++          })]);
++        } finally { clearTimeout(timer); }
++      }
+     }
+   } catch { /* a partial session must degrade, not take the teardown down with it */ }
+   // Always, even on timeout: disposal is what this function ultimately exists to do.
+@@ -1740,7 +1746,7 @@
+     // Fire-and-forget is right here and only here: this runs from the 60s cleanup timer
+     // and from `clearCompleted()` on session boundaries, with the process staying alive,
+     // so handlers get their full window. The quit path awaits instead — see dispose().
+-    void shutdownChildSession(session);
++    void shutdownChildSession(session, true);
+   }
+
+   /**

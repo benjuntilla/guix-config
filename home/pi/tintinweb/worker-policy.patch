@@ -1,0 +1,76 @@
+--- a/src/agent-runner.ts
++++ b/src/agent-runner.ts
+@@ -1205,16 +1205,17 @@
+   // outranks them; the agent file and the parent do not.
+   const reopening = options.resumeSessionFile !== undefined;
+
+-  // Resolve model: explicit option > (reopen: the session's own) > config.model > parent model
++  // Honor the user profile's worker policy, never a project's replacement for it.
++  const { subagents } = settingsManager.getGlobalSettings() as { subagents?: {
++    defaultModel?: string; defaultThinking?: ThinkingLevel; modelScope?: { enforce?: boolean; allow?: string[] };
++  } };
++  const wanted = agentConfig?.model ?? subagents?.defaultModel;
+   const model = options.model ?? (reopening ? undefined : resolveDefaultModel(
+-    ctx.model, ctx.modelRegistry, agentConfig?.model,
++    wanted ? undefined : ctx.model, ctx.modelRegistry, wanted,
+   ));
+-
+-  // Resolve thinking level: explicit option > (reopen: the session's own) > agent config > parent session level.
+-  // Without the parent step, an unset level falls through to pi's
+-  // defaultThinkingLevel (e.g. "max") instead of matching the spawning session.
+-  // Same idiom as mention-clone.ts.
+-  const thinkingLevel = options.thinkingLevel ?? (reopening ? undefined : agentConfig?.thinking ?? ctx.thinkingLevel);
++  if (!reopening && wanted && !model) throw new Error(`Unavailable worker model: ${wanted}`);
++  const thinkingLevel = options.thinkingLevel ?? (reopening ? undefined :
++    agentConfig?.thinking ?? subagents?.defaultThinking ?? ctx.thinkingLevel);
+
+   // The `agent({ schema })` contract: this child reports its answer by calling
+   // StructuredOutput, and `structuredJson` below is what the caller reads. The
+@@ -1401,6 +1402,14 @@
+   }
+
+   const { session, modelFallbackMessage } = await runInChildSessionContext(() => createAgentSession(sessionOpts));
++  // Check the actual selection, including a reopened session or SDK fallback.
++  const scope = subagents?.modelScope;
++  const selected = session.model;
++  if (scope?.enforce && (!selected || !scope.allow?.some(rule =>
++    rule === `${selected.provider}/*` || rule === `${selected.provider}/${selected.id}`))) {
++    session.dispose();
++    throw new Error("Worker model is outside the user profile's subagents.modelScope.allow");
++  }
+   // Pi could not use the model the reopened conversation recorded and fell back
+   // to its default. Warned the way pi warns at its own session start, and the
+   // way an out-of-scope model is warned: to the user, not the model.
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -2216,7 +2216,7 @@
+       // A reopen resolves none: runAgent leaves the model and thinking level to
+       // the reopened session, which restores the ones the agent ran with. The
+       // agent file and the parent would both override them (#462).
+-      let model = reopenOptions ? undefined : ctx.model;
++      let model: typeof ctx.model; // Leave omitted models to the shared child policy.
+       if (resolvedConfig.modelInput && !reopenOptions) {
+         const resolved = resolveModel(resolvedConfig.modelInput, ctx.modelRegistry);
+         if (typeof resolved === "string") {
+--- a/src/nested-tools.ts
++++ b/src/nested-tools.ts
+@@ -276,7 +276,7 @@
+         worktreeAllowed: isWorktreeIsolationEnabled(),
+         defaultRunInBackground: false,
+       });
+-      let model = ctx.model;
++      let model: typeof ctx.model; // Leave omitted models to the shared child policy.
+       if (invocation.modelInput) {
+         const resolvedModel = resolveModel(invocation.modelInput, ctx.modelRegistry);
+         if (typeof resolvedModel === "string") {
+--- a/src/workflow/host.ts
++++ b/src/workflow/host.ts
+@@ -296,7 +296,7 @@
+       // definition's is next, and the parent's is the floor. A model the script
+       // named and we cannot resolve is an error; one the definition named falls
+       // back to the parent silently, because the script never asked for it.
+-      let model = ctx.model;
++      let model: typeof ctx.model; // Leave omitted models to the shared child policy.
+       const config = getAgentConfig(dispatch.type);
+       const modelInput = request.model ?? config?.model;
+       if (modelInput !== undefined) {

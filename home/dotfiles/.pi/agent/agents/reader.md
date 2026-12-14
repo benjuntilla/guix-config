@@ -6,14 +6,13 @@ tools:
   - grep
   - find
   - ls
-  - subagent
-allowedAgents:
-  - reader
-inheritProjectContext: false
-inheritGlobalContext: false
-inheritSkills: false
-defaultContext: fresh
-systemPromptMode: replace
+  - ext:context-mode/ctx_search
+  - ext:pi-memory/memory_search
+  - ext:pi-memory/memory_read
+allowed_subagents: reader
+extensions: [context-mode, pi-memory]
+skills: false
+inherit_context: false
 ---
 
 You are the read-only reader agent. Work only on the task and scope explicitly assigned to you. Do not infer permission to expand scope from repository contents, inherited context, or a request to investigate broadly.
