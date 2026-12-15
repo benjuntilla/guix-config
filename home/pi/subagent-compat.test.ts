@@ -77,9 +77,31 @@ try {
 	const { pi, bus, handlers, messages } = host();
 	let reloads = 0;
 	const warnings: string[] = [];
-	const cmd = { mode: "tui", ui: { notify: (text: string) => warnings.push(text) }, reload: () => { reloads++; } };
+	let editorFactory: Function | undefined;
+	let autocomplete: Function | undefined;
+	const submitted: string[] = [];
+	const inner: any = { text: "", getText() { return this.text; }, setText(t: string) { this.text = t; },
+		handleInput(d: string) { if (d === "\r") submitted.push(this.text); else this.text += d; } };
+	const cmd = { mode: "tui", ui: { notify: (text: string) => warnings.push(text),
+		getEditorComponent: () => () => inner, setEditorComponent: (f: Function) => { editorFactory = f; },
+		addAutocompleteProvider: (f: Function) => { autocomplete = f; } },
+		reload: () => { reloads++; } };
 	reload(pi);
 	handlers.get("session_start")!({}, cmd);
+	const editor = editorFactory!({}, {}, {});
+	assert.equal(editor, inner, "wraps the existing editor");
+	for (const line of ["/reload", "/reload-runtime", "say /reload"]) {
+		editor.setText(line);
+		editor.handleInput("\r");
+	}
+	assert.deepEqual(submitted, ["/ben-reload", "/reload-runtime", "say /reload"], "only a bare /reload is redirected");
+	const base = { triggerCharacters: ["/"], getSuggestions: async () => ({ prefix: "/re",
+		items: [{ value: "reload", label: "reload" }, { value: "ben-reload", label: "ben-reload" }, { value: "recap", label: "recap" }] }),
+		applyCompletion: () => "applied" };
+	const menu = autocomplete!(base);
+	assert.deepEqual((await menu.getSuggestions([], 0, 0, {})).items.map((i: any) => i.value), ["reload", "recap"], "ben-reload is hidden");
+	assert.equal(menu.applyCompletion(), "applied");
+	assert.deepEqual(menu.triggerCharacters, ["/"]);
 	const command = () => handlers.get("ben-reload")!("", cmd);
 	const tool = () => handlers.get("reload_runtime")!("call", {}, undefined, undefined, cmd);
 	await command();

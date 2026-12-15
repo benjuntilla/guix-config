@@ -25,7 +25,7 @@ async function attempt(file: string, agents: any[], runs: any[] = []) {
   extension(pi);
   let reloads = 0;
   const notes: string[] = [];
-  const ctx = { mode: "tui", ui: { notify: (t: string) => notes.push(t) }, reload: () => { reloads++; } };
+  const ctx = { mode: "tui", ui: { notify: (t: string) => notes.push(t), getEditorComponent() {}, setEditorComponent() {}, addAutocompleteProvider() {} }, reload: () => { reloads++; } };
   handlers.session_start({}, ctx);
   registerRpcHandlers({ events, pi, getCtx: () => ctx, workflows: { list: () => runs, get: () => undefined },
     manager: { listAgents: () => agents, isNotificationPending: () => false, isSettling: () => false } });
