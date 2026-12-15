@@ -1,6 +1,6 @@
 # Tintinweb 0.27.0 viewer controls
 
-Apply `viewer-controls.patch` and `viewer-index.patch` from a disposable copy of the pinned `@tintinweb/pi-subagents` package root. The first patch contains the UI components and `/agents` pickers. The second wires the `/agents` viewer in `src/index.ts`; the separate file lets the isolation work merge that wiring without having to merge the UI changes.
+Apply `04-viewer-controls.patch` and `05-viewer-index.patch` (in `../patches/@tintinweb/pi-subagents@0.27.0/`) from a disposable copy of the pinned `@tintinweb/pi-subagents` package root. The first patch contains the UI components and `/agents` pickers. The second wires the `/agents` viewer in `src/index.ts`; the separate file lets the isolation work merge that wiring without having to merge the UI changes.
 
 | Control | Action |
 |---|---|

@@ -1,6 +1,6 @@
 # Isolated background workers
 
-Guix Home installs this on every reconfigure (`../install.ts`, from `home/home.scm`). It applies `transport.patch` and makes `entry.ts` the package's extension entry.
+`../../patch.ts` installs this into Pi's npm copy of Tintinweb, from `../../patches/@tintinweb/pi-subagents@0.27.0/`: it applies `06-transport.patch`, and `08-isolated-host-entry.patch` makes `files/src/isolated-host.ts` the package's extension entry.
 Each background `Agent` or RPC spawn then runs in its own Node process (`worker.ts`), started by `launcher.ts`.
 
 ## Design
@@ -30,10 +30,10 @@ runs in the parent's working directory at spawn time. Process separation is not 
 - Steering returns `queued`, `handled` or `failed`. Only the worker's acknowledgement for a matching nonce
   confirms delivery. Rejection, a pipe error, disconnect, termination or a 15 s timeout fails it. A steer sent
   before the worker is ready waits and is sent at readiness.
-- The worker enforces the model policy (`worker-policy.patch`) itself. The parent sends its lead model, which
+- The worker enforces the model policy (`02-worker-policy.patch`) itself. The parent sends its lead model, which
   the router excludes.
 - Roles: the built-in roles (`Explore`, `Plan`, `general-purpose`) and the profile's `reader` and `writer`,
-  plus named agents from a trusted project's `.pi/agents/` (`project-agents.patch`). The parent sends its
+  plus named agents from a trusted project's `.pi/agents/` (`07-project-agents.patch`). The parent sends its
   trust decision for the cwd; the worker reads agent files only from `<cwd>/.pi/agents/` and the git root's
   `.pi/agents/`, refusing symlinks. A project agent gets its own `tools:` list and loads only its declared
   local extension files (`extensions:` or `subagentOnlyExtensions:`, inside the project), not the profile's
@@ -53,7 +53,7 @@ in-process. Remote transcripts carry user and assistant text only.
 
 ## Checks
 
-`npm test` (`../check-all.test.ts`) runs `install.ts` into a temporary profile, then runs every check against that copy. Run one with `node --test --test-name-pattern=<name> check-all.test.ts`. The model checks need Java and `tla2tools.jar` in `~/.local/share/tla` (or `JAVA`, `TLC_JAR` and `EVERYSTATE`) and are skipped without them.
+`npm test` (`../check-all.test.ts`) installs Tintinweb into a temporary profile the way Pi does and patches it with `../../patch.ts`, then runs every check against that copy. Run one with `node --test --test-name-pattern=<name> check-all.test.ts`. The model checks need Java and `tla2tools.jar` in `~/.local/share/tla` (or `JAVA`, `TLC_JAR` and `EVERYSTATE`) and are skipped without them.
 With `TINTINWEB_STUDIO_REPO=~/src/brainrot`, `worker.test.ts` also starts Brainrot's real `studio-worker` from `swarm/lead-pi` in a worker process, against the scripted model, and checks that `studio status` answers `no turn is open`. It never opens a Studio turn or contacts the box.
 
 | Check | What it exercises |

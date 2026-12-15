@@ -1,5 +1,5 @@
-// node entry.test.ts /path/to/pi-coding-agent /path/to/installed/tintinweb-0.27.0
-// The installed package must load through install.ts's generated entry.
+// node entry.test.ts /path/to/pi-coding-agent /path/to/dir-with-node_modules
+// The installed package must load through the entry patch.ts adds (src/isolated-host.ts).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

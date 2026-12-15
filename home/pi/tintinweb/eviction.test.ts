@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 // Only the installed code crosses into the fixture, not the user's settings or credentials.
 if (process.argv[4] !== '--no-mcp') {
   const pkg = process.env.TINTINWEB_PACKAGE || join(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi/agent'),
-    'local/tintinweb-0.27.0/node_modules/@tintinweb/pi-subagents');
+    'npm/node_modules/@tintinweb/pi-subagents');
   const root = mkdtempSync(join(tmpdir(), 'pi-eviction-'));
   try {
     execFileSync(process.execPath, [fileURLToPath(import.meta.url), resolve(process.argv[2]), pkg, '--no-mcp'], {

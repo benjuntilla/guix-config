@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+index 647d959..2f38d8b 100644
+--- a/package.json
++++ b/package.json
+@@ -63,7 +63,7 @@
+   },
+   "pi": {
+     "extensions": [
+-      "./src/index.ts"
++      "./src/isolated-host.ts"
+     ],
+     "skills": [
+       "./skills"

@@ -46,7 +46,11 @@ The codebase is organized into two main areas:
   - Various applications (Rofi, Dunst, Zathura, etc.)
   - Pi agent config under `.pi/agent/` (settings, models, extensions,
     agents, skills); secrets, sessions, logs and the generated model catalog are
-    ignored via `.pi/agent/.gitignore`
+    ignored via `.pi/agent/.gitignore`. Changes to npm Pi packages live in
+    `home/pi/patches/<pkg>@<version>/` (`*.patch` plus an optional `files/` overlay);
+    `home/pi/patch.ts` applies them in place to `~/.pi/agent/npm/node_modules`, run by
+    Guix Home activation and by `home/pi/pi-patches.ts`, the first entry in
+    `settings.json` "packages". Pin each patched package to its exact version there.
   - Rex config under `.config/rex/`: `init.lua` loads the add-ons in
     `addons/` next to it (aquarium, grab, unread, remote-leaf Markdown
     overlay); `.local/bin/rex-preview <file.md>` opens the overlay beside the

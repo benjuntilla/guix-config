@@ -1,10 +1,11 @@
-// install.ts copies this into the package as its extension entry and fills in
-// the launcher path. In the parent, background Agent calls run in worker
-// processes; launcher.ts sets PI_TINTINWEB_WORKER so a worker runs plain Tintinweb.
+// patch.ts copies this into the package as src/isolated-host.ts, its extension entry
+// (08-isolated-host-entry.patch), with the launcher path below pointing into this checkout.
+// In the parent, background Agent calls run in worker processes; launcher.ts sets
+// PI_TINTINWEB_WORKER so a worker runs plain Tintinweb.
 import { fileURLToPath } from "node:url";
 import tintinweb from "./index.ts";
 import { isolatedProjectAgent, loadCustomAgents, loadIsolatedProjectAgents } from "./custom-agents.ts";
-import { isolatedHost } from "@@LAUNCHER@@";
+import { isolatedHost } from "@@PI_HOME@@/tintinweb/isolation/launcher.ts";
 
 export default (pi: any) => {
   if (!process.env.PI_TINTINWEB_WORKER) {

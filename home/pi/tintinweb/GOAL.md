@@ -13,7 +13,7 @@ For each change, retain runnable checks and record limitations. Run `subagent-co
 
 ## Evidence
 
-Run `npm test` here. It runs `install.ts` into a temporary profile: Tintinweb 0.27.0 from `package-lock.json` with `parent-bg`, `worker-policy`, `stability`, `viewer-controls`, `viewer-index` and `isolation/transport` applied, and `isolation/entry.ts` as the extension entry. Every check below then runs against that copy.
+Run `npm test` here. It installs Tintinweb 0.27.0 into a temporary profile the way Pi does, then `../patch.ts` applies `../patches/@tintinweb/pi-subagents@0.27.0/` (`parent-bg`, `worker-policy`, `stability`, `viewer-controls`, `viewer-index`, `transport`, `project-agents`, and the entry switch to `files/src/isolated-host.ts`). Every check below then runs against that copy.
 
 | Gap | Fix | Checks (negative control) |
 |---|---|---|
@@ -28,6 +28,6 @@ The formal model (`isolation/Handoff.tla`) passes in TLC 2.19 and Everystate 0.4
 
 ## Limits and rollout
 
-**Installed 2026-12-14, approved by Ben:** Guix Home (`install.ts`, run from `home/home.scm` on reconfigure) installs everything above, including isolated workers. Activate with `/ben-reload`. Background `Agent` calls run as separate processes on your normal profile. `/ben-reload` keeps them running. Rollback copies are at `~/.pi/agent/local/tintinweb-0.27.0.prev-20261214` (original) and `tintinweb-0.27.0.safe-20261214` (in-process patches only).
+**Installed 2026-12-14, approved by Ben:** `../patch.ts` (Guix Home activation and `../pi-patches.ts` at Pi start) patches Pi's npm copy with everything above, including isolated workers. Activate with `/ben-reload`. Background `Agent` calls run as separate processes on your normal profile. `/ben-reload` keeps them running. To roll back, drop or reverse patches in that directory and restart Pi.
 
 Workers load the profile's provider extensions (such as `gemini-app` and `cursor-acp`) but not its other extensions. Agent sessions inside a worker load extensions by role, as in-process. Foreground calls, nested agents and workflows remain in-process and still block reload. Schedules, background resume, inherited context, other working directories, worktrees and structured output are refused for isolated jobs. No live provider or credential path was tested. Disk durability, a restart of the parent process and `@handle` mentions of isolated workers are also untested. The process boundary is not a security sandbox.

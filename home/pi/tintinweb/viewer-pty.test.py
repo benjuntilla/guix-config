@@ -16,7 +16,8 @@ import termios
 import time
 
 HERE = Path(__file__).resolve().parent
-SOURCE = Path(os.environ.get('TINTINWEB_MODULES') or Path.home() / '.pi/agent/local/tintinweb-0.27.0/node_modules')
+PATCHES = HERE.parent / 'patches/@tintinweb/pi-subagents@0.27.0'
+SOURCE = Path(os.environ.get('TINTINWEB_MODULES') or Path.home() / '.pi/agent/npm/node_modules')
 PI = Path.home() / '.bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'
 PACKAGE = '@tintinweb/pi-subagents'
 NEEDLE = b'\x1b[7m'
@@ -281,7 +282,7 @@ with tempfile.TemporaryDirectory(prefix='viewer-pty-') as tmp:
                  'json-schema-traverse', 'require-from-string']:
         shutil.copytree(SOURCE / name, root / 'node_modules' / name)
     pkg = root / 'node_modules' / PACKAGE
-    patches = [str(HERE / 'viewer-controls.patch'), str(HERE / 'viewer-index.patch')]
+    patches = [str(PATCHES / '04-viewer-controls.patch'), str(PATCHES / '05-viewer-index.patch')]
     # The installed copy may already carry them; patch only a clean copy.
     if subprocess.run(['git', 'apply', '-R', '--check', *patches], cwd=pkg, capture_output=True).returncode:
         subprocess.run(['git', 'apply', *patches], cwd=pkg, check=True)

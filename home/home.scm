@@ -167,18 +167,6 @@ end
    (simple-service 'my-packages
                    home-profile-service-type
                    my-packages)
-   ;; Pi loads patched Tintinweb from ~/.pi/agent/local (settings.json). Build it from
-   ;; the checkout, which the installed entry imports; a no-op unless its inputs changed.
-   (simple-service 'pi-tintinweb
-                   home-activation-service-type
-                   #~(let ((install (string-append (getenv "HOME")
-                                                   "/src/guix-config/home/pi/tintinweb/install.ts")))
-                       (when (file-exists? install)
-                         (setenv "PATH" (string-append #$(file-append (specification->package "node") "/bin")
-                                                       ":" #$(file-append (specification->package "git") "/bin")
-                                                       ":" (or (getenv "PATH") "")))
-                         (unless (zero? (system* "node" "--experimental-strip-types" install))
-                           (display "warning: Tintinweb install failed; rerun the reconfigure when online\n")))))
    ;; Apply home/pi/patches to the npm packages Pi installed (home/pi/patch.ts). Pi also
    ;; runs it on start (pi-patches.ts), which covers packages Pi reinstalls later.
    (simple-service 'pi-patches

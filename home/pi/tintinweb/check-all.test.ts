@@ -1,4 +1,5 @@
-// Every off-profile acceptance check for GOAL.md, against what install.ts installs.
+// Every off-profile acceptance check for GOAL.md, against Tintinweb installed the way Pi installs it
+// and patched by ../patch.ts (../patches/@tintinweb/pi-subagents@0.27.0).
 //   npm test                                    (in home/pi/tintinweb)
 //   node --test --test-name-pattern=worker check-all.test.ts
 // Needs Node, Bun, Git, Python and a Pi install. The model check needs Java and tla2tools.jar
@@ -9,6 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { applyAll } from '../patch.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_DIR ?? join(homedir(), '.bun/install/global/node_modules/@earendil-works/pi-coding-agent');
@@ -37,8 +39,10 @@ const bun = (t, file, ...args) => run(t, 'bun', ['--no-env-file', '--no-install'
 
 before(() => {
   tmp = mkdtempSync(join(tmpdir(), 'tintinweb-check-'));
-  execFileSync(process.execPath, [join(here, 'install.ts')], { stdio: 'ignore', env: { ...process.env, PI_CODING_AGENT_DIR: tmp } });
-  lab = join(tmp, 'local/tintinweb-0.27.0');
+  lab = join(tmp, 'npm');
+  execFileSync('npm', ['install', '@tintinweb/pi-subagents@0.27.0', '--prefix', lab, '--legacy-peer-deps', '--no-audit', '--no-fund'], { stdio: 'ignore' });
+  const { errors } = applyAll(tmp);
+  if (errors.length) throw new Error(errors.join('\n'));
   pkg = join(lab, 'node_modules/@tintinweb/pi-subagents');
 });
 after(() => tmp && rmSync(tmp, { recursive: true, force: true }));

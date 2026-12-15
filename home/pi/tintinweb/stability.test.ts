@@ -30,8 +30,8 @@ function check(folder, mode, fails = false) {
 try {
   cpSync(join(staged,'node_modules'),join(control,'node_modules'),{ recursive:true,verbatimSymlinks:true });
   const cwd = join(control,'node_modules/@tintinweb/pi-subagents');
-  for (const name of ['stability','parent-bg']) {
-    execFileSync('git',['apply','-R',join(here,`${name}.patch`)],{cwd});
+  for (const name of ['03-stability','01-parent-bg']) {
+    execFileSync('git',['apply','-R',join(here,`../patches/@tintinweb/pi-subagents@0.27.0/${name}.patch`)],{cwd});
   }
   check(control,'control');
   check(control,'fatal',true);
