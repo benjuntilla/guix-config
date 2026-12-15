@@ -1,0 +1,30 @@
+diff --git a/extensions/away.ts b/extensions/away.ts
+index cb3ec9d..88b3e2b 100644
+--- a/extensions/away.ts
++++ b/extensions/away.ts
+@@ -25,7 +25,7 @@ export default function (pi: ExtensionAPI) {
+ 	let timer: ReturnType<typeof setTimeout> | undefined;
+ 	let pending: AbortController | undefined;
+ 
+-	// Dimmed, with the recap wrapped to line up after its label. A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
++	// An accent mark, then the recap dimmed and italic, wrapped to line up after the mark. A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
+ 	const show = (ctx: ExtensionContext, recap: string | undefined) =>
+ 		setWidgetInOrder(
+ 			ctx.ui,
+@@ -34,12 +34,12 @@ export default function (pi: ExtensionAPI) {
+ 				? (_tui, theme) => ({
+ 						invalidate() {},
+ 						render(width: number) {
+-							const label = "※ recap: ";
+-							const indent = visibleWidth(label);
++							const mark = "※ ";
++							const indent = visibleWidth(mark);
+ 							return [
+ 								"",
+-								...wrapTextWithAnsi(recap, Math.max(10, width - indent - 1)).map((line, i) =>
+-									theme.fg("dim", (i === 0 ? label : " ".repeat(indent)) + line),
++								...wrapTextWithAnsi(recap, Math.max(10, width - indent - 1)).map(
++									(line, i) => (i === 0 ? theme.fg("accent", mark) : " ".repeat(indent)) + theme.fg("dim", theme.italic(line)),
+ 								),
+ 							];
+ 						},

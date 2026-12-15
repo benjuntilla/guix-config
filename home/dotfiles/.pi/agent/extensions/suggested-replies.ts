@@ -3,7 +3,8 @@
  * In the empty input, a digit sends that option, Shift+digit puts it in the input to edit, Esc dismisses. Adapted from pi-next-prompt (MIT,
  * Thomas van Dongen): the request replays the conversation exactly as Pi last sent it, on the
  * model that answered and at the session's thinking level, so it reuses the prompt cache.
- * It wraps the current editor instead of replacing it.
+ * It wraps the current editor instead of replacing it. The options always sit right above the input: when another
+ * extension sets a widget there, which Pi adds at the bottom, they are set again below it.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -11,6 +12,9 @@ import { convertToLlm, CustomEditor, type ExtensionAPI } from "@earendil-works/p
 import { Key, matchesKey, parseKey, truncateToWidth } from "@earendil-works/pi-tui";
 
 const MAX = 3;
+const KEY = "suggested-replies";
+// Kept on Pi's ui object, which every extension shares: the current instance's re-pin, so /reload replaces it
+const PIN = Symbol.for("suggested-replies.pin");
 const MAX_LENGTH = 100;
 const PROMPT = `[Suggestion mode] Predict what the user will type next in this conversation. Give up to ${MAX} different options, most likely first, each written the way they would: a short instruction, question or reply in their language and tone, under 12 words. Good options are the obvious next steps, such as approving something you proposed, answering your question, or asking for the likely follow-up. Reply with only a JSON array of strings. If there is no obvious next step, reply with [].`;
 
@@ -48,21 +52,19 @@ export default function (pi: ExtensionAPI) {
 	let pending: AbortController | undefined;
 	let ui: { setWidget(key: string, content: any, options?: any): void } | undefined;
 
+	// A blank line above, accent numbers, the options at full strength and the keys dimmed below them
+	const widget = (items: string[]) => (_tui: unknown, theme: any) => ({
+		invalidate() {},
+		render: (width: number) =>
+			[
+				"",
+				...items.map((s, i) => ` ${theme.fg("accent", theme.bold(String(i + 1)))}  ${s}`),
+				theme.fg("dim", "    1-9 send   ⇧1-9 edit   esc dismiss"),
+			].map((line) => truncateToWidth(line, width, "…")),
+	});
 	const show = (items: string[]) => {
 		suggestions = items;
-		ui?.setWidget(
-			"suggested-replies",
-			items.length
-				? (_tui: unknown, theme: any) => ({
-						invalidate() {},
-						render: (width: number) =>
-							[...items.map((s, i) => ` ${i + 1}. ${s}`), " 1-9 send · shift+1-9 edit · esc dismiss"].map((line) =>
-								truncateToWidth(theme.fg("dim", line), width, "…"),
-							),
-					})
-				: undefined,
-			{ placement: "aboveEditor" },
-		);
+		ui?.setWidget(KEY, items.length ? widget(items) : undefined, { placement: "aboveEditor" });
 	};
 	const clear = () => {
 		pending?.abort();
@@ -115,6 +117,17 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		ui = ctx.ui;
+		const shared = ctx.ui as any;
+		if (!shared[PIN]) {
+			const set = ctx.ui.setWidget.bind(ctx.ui);
+			shared.setWidget = (key: string, content: any, options?: any) => {
+				set(key, content, options);
+				if (key !== KEY && content !== undefined && (options?.placement ?? "aboveEditor") === "aboveEditor") shared[PIN]?.(set);
+			};
+		}
+		shared[PIN] = (set: (key: string, content: any, options?: any) => void) => {
+			if (suggestions.length) set(KEY, widget(suggestions), { placement: "aboveEditor" });
+		};
 		const previous = ctx.ui.getEditorComponent();
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => {
 			const editor = previous?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings);

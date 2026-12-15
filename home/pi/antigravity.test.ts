@@ -1,34 +1,29 @@
-// Off-profile verification for home/pi/antigravity/install.ts. Never touches ~/.pi.
+// Off-profile check of patches/pi-antigravity@0.17.0 applied by patch.ts. Never touches ~/.pi.
+// node --test home/pi/antigravity.test.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { applyAll } from './patch.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
 let tmp: string;
 let pkg: string;
 
 before(() => {
   tmp = mkdtempSync(join(tmpdir(), 'pi-antigravity-check-'));
-  execFileSync(process.execPath, [join(here, 'install.ts')], {
-    stdio: 'pipe',
-    env: { ...process.env, PI_CODING_AGENT_DIR: tmp },
-  });
-  pkg = join(tmp, 'local/pi-antigravity-0.17.0/node_modules/pi-antigravity');
+  // The way Pi installs a pinned npm package
+  execFileSync('npm', ['install', 'pi-antigravity@0.17.0', '--prefix', join(tmp, 'npm'), '--legacy-peer-deps', '--no-audit', '--no-fund'], { stdio: 'pipe' });
+  pkg = join(tmp, 'npm/node_modules/pi-antigravity');
+  assert.deepEqual(applyAll(tmp), { patched: ['pi-antigravity@0.17.0'], errors: [] });
 });
 
 after(() => tmp && rmSync(tmp, { recursive: true, force: true }));
 
-test('install is idempotent on second run', () => {
+test('patched once, then a no-op', () => {
   assert.ok(existsSync(join(pkg, 'src/acp/mux-daemon.mjs')));
-  const out = execFileSync(process.execPath, [join(here, 'install.ts')], {
-    encoding: 'utf8',
-    env: { ...process.env, PI_CODING_AGENT_DIR: tmp },
-  });
-  assert.equal(out.trim(), '');
+  assert.deepEqual(applyAll(tmp), { patched: [], errors: [] });
 });
 
 test('transport defaults: mux on, auto-approve on, telemetry off, tuned Go env', () => {

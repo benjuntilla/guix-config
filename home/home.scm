@@ -179,17 +179,19 @@ end
                                                        ":" (or (getenv "PATH") "")))
                          (unless (zero? (system* "node" "--experimental-strip-types" install))
                            (display "warning: Tintinweb install failed; rerun the reconfigure when online\n")))))
-   ;; Same for patched pi-antigravity (shared ACP mux, Go runtime tuning, default auto-approve).
-   (simple-service 'pi-antigravity
+   ;; Apply home/pi/patches to the npm packages Pi installed (home/pi/patch.ts). Pi also
+   ;; runs it on start (pi-patches.ts), which covers packages Pi reinstalls later.
+   (simple-service 'pi-patches
                    home-activation-service-type
-                   #~(let ((install (string-append (getenv "HOME")
-                                                   "/src/guix-config/home/pi/antigravity/install.ts")))
-                       (when (file-exists? install)
+                   #~(let ((patch (string-append (getenv "HOME") "/src/guix-config/home/pi/patch.ts")))
+                       (when (file-exists? patch)
                          (setenv "PATH" (string-append #$(file-append (specification->package "node") "/bin")
                                                        ":" #$(file-append (specification->package "git") "/bin")
+                                                       ":" #$(file-append (specification->package "tar") "/bin")
+                                                       ":" #$(file-append (specification->package "gzip") "/bin")
                                                        ":" (or (getenv "PATH") "")))
-                         (unless (zero? (system* "node" "--experimental-strip-types" install))
-                           (display "warning: pi-antigravity install failed; rerun the reconfigure when online\n")))))
+                         (unless (zero? (system* "node" "--experimental-strip-types" patch))
+                           (display "warning: some Pi patches failed; Pi retries them on start\n")))))
    (service home-pipewire-service-type)
    (service home-dbus-service-type)
    (service home-batsignal-service-type)

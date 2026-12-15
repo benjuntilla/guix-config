@@ -32,6 +32,7 @@
     }
   },
   "packages": [
+    "~/src/guix-config/home/pi/pi-patches.ts",
     "./local/tintinweb-0.27.0/node_modules/@tintinweb/pi-subagents",
     "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
     "npm:context-mode@2.2.4",
@@ -47,7 +48,7 @@
     "npm:pi-compact-tools@0.18.0",
     "npm:pi-away@0.1.5",
     "npm:pi-background@0.4.17",
-    "./local/pi-antigravity-0.17.0/node_modules/pi-antigravity"
+    "npm:pi-antigravity@0.17.0"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,

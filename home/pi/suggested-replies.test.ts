@@ -17,14 +17,14 @@ assert.equal(pickKey("0"), undefined);
 assert.equal(pickKey("a"), undefined);
 
 const handlers = new Map<string, Function>();
-const widgets: { content: any; options: any }[] = [];
+const widgets: { key: string; content: any; options: any }[] = [];
 let editorText = "";
 let calls: any[] = [];
 let answer = '["Run the tests", "Commit it", "Explain the change"]';
 const physical = { provider: "anthropic", id: "claude-opus-5-5", reasoning: true };
 const pi: any = { on: (n: string, f: Function) => handlers.set(n, f), getThinkingLevel: () => "high" };
 const ui: any = {
-	setWidget: (_key: string, content: any, options: any) => widgets.push({ content, options }),
+	setWidget: (key: string, content: any, options: any) => widgets.push({ key, content, options }),
 	getEditorText: () => editorText,
 	getEditorComponent: () => previousFactory,
 	setEditorComponent: (f: Function) => { editorFactory = f; },
@@ -73,14 +73,27 @@ assert.match(JSON.stringify(sent.at(-1)), /Suggestion mode/);
 
 const shown = widgets.at(-1)!;
 assert.equal(shown.options.placement, "aboveEditor");
-const lines = shown.content({}, { fg: (_c: string, s: string) => s }).render(80);
-assert.deepEqual(lines, [" 1. Run the tests", " 2. Commit it", " 3. Explain the change", " 1-9 send · shift+1-9 edit · esc dismiss"]);
+const theme = { fg: (c: string, s: string) => `<${c}>${s}</${c}>`, bold: (s: string) => `*${s}*` };
+const lines = shown.content({}, theme).render(80);
+assert.deepEqual(lines, ["", " <accent>*1*</accent>  Run the tests", " <accent>*2*</accent>  Commit it",
+	" <accent>*3*</accent>  Explain the change", "<dim>    1-9 send   ⇧1-9 edit   esc dismiss</dim>"]);
+
+// Another extension's widget above the input lands at the bottom, so the options are set again below it
+const count = widgets.length;
+ctx.ui.setWidget("recap", ["recap"]);
+assert.deepEqual(widgets.slice(count).map((w) => w.key), ["recap", "suggested-replies"], "options stay right above the input");
+ctx.ui.setWidget("recap", undefined);
+ctx.ui.setWidget("footer-ish", ["x"], { placement: "belowEditor" });
+assert.deepEqual(widgets.slice(count + 2).map((w) => w.key), ["recap", "footer-ish"], "not for clearing or below the editor");
 
 editor.handleInput("2");
 assert.deepEqual(inner.sent, ["Commit it"], "a digit sends that option");
 assert.deepEqual(inner.keys, ["\r"], "through the editor's own Enter; the digit itself never reaches it");
 assert.equal(widgets.at(-1)!.content, undefined, "and the options go away");
 
+const quiet = widgets.length;
+ctx.ui.setWidget("recap", ["recap"]);
+assert.deepEqual(widgets.slice(quiet).map((w) => w.key), ["recap"], "no options, nothing to re-pin");
 await handlers.get("agent_end")!({ messages: [reply] }, ctx);
 await tick();
 editor.handleInput("#");
