@@ -24,6 +24,7 @@
         "anthropic/*",
         "openai-codex/*",
         "gemini-app/*",
+        "antigravity/*",
         "opencode-go/*",
         "github-copilot/*",
         "cursor-acp/*"
@@ -45,7 +46,8 @@
     "npm:pi-gemini-app@0.1.23",
     "npm:pi-compact-tools@0.18.0",
     "npm:pi-away@0.1.5",
-    "npm:pi-background@0.4.17"
+    "npm:pi-background@0.4.17",
+    "npm:pi-antigravity@0.17.0"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
