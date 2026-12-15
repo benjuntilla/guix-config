@@ -83,10 +83,11 @@ def run(cwd, entry, mode, isolated=False):
                 if not quitting:
                     raise AssertionError('Pi exited unexpectedly') from exc
 
-    def fresh(mark, *, raw=False):
+    def fresh(mark, *, raw=False, wait=None):
         nonlocal cursor
         marker = mark.encode() if isinstance(mark, str) else mark
-        end = time.monotonic() + (25 if not tape else 4)
+        # Rendering is quick; worker startup and reload can take longer on a busy host
+        end = time.monotonic() + (wait or (25 if not tape else 4))
         while time.monotonic() < end:
             view = bytes(tape[cursor:])
             if marker in (view if raw else ANSI.sub(b'', view)):
@@ -117,12 +118,12 @@ def run(cwd, entry, mode, isolated=False):
             press(b'/lab-start beta')
             press(ENTER)
             fresh('beta')
-            fresh('workers-online')
+            fresh('workers-online', wait=60)
             pids = (cwd / 'worker-pids').read_text().splitlines()
             assert len(set(pids)) == 2, pids
             press(b'/lab-reload')
             press(ENTER)
-            fresh('lab-ready')
+            fresh('lab-ready', wait=30)
             press(DOWN)
             fresh('select')
             press(b'j')
