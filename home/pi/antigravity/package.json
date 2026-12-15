@@ -1,0 +1,12 @@
+{
+  "name": "ben-pi-antigravity",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node install.ts",
+    "test": "node --test check.test.ts"
+  },
+  "dependencies": {
+    "pi-antigravity": "0.17.0"
+  }
+}

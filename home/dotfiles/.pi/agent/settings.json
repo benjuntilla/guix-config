@@ -47,7 +47,7 @@
     "npm:pi-compact-tools@0.18.0",
     "npm:pi-away@0.1.5",
     "npm:pi-background@0.4.17",
-    "npm:pi-antigravity@0.17.0"
+    "./local/pi-antigravity-0.17.0/node_modules/pi-antigravity"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,

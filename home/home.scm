@@ -179,6 +179,17 @@ end
                                                        ":" (or (getenv "PATH") "")))
                          (unless (zero? (system* "node" "--experimental-strip-types" install))
                            (display "warning: Tintinweb install failed; rerun the reconfigure when online\n")))))
+   ;; Same for patched pi-antigravity (shared ACP mux, Go runtime tuning, default auto-approve).
+   (simple-service 'pi-antigravity
+                   home-activation-service-type
+                   #~(let ((install (string-append (getenv "HOME")
+                                                   "/src/guix-config/home/pi/antigravity/install.ts")))
+                       (when (file-exists? install)
+                         (setenv "PATH" (string-append #$(file-append (specification->package "node") "/bin")
+                                                       ":" #$(file-append (specification->package "git") "/bin")
+                                                       ":" (or (getenv "PATH") "")))
+                         (unless (zero? (system* "node" "--experimental-strip-types" install))
+                           (display "warning: pi-antigravity install failed; rerun the reconfigure when online\n")))))
    (service home-pipewire-service-type)
    (service home-dbus-service-type)
    (service home-batsignal-service-type)

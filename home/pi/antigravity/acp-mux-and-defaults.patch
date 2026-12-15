@@ -1,0 +1,923 @@
+diff --git a/src/acp/mux-daemon.mjs b/src/acp/mux-daemon.mjs
+new file mode 100644
+index 0000000..93bfd07
+--- /dev/null
++++ b/src/acp/mux-daemon.mjs
+@@ -0,0 +1,444 @@
++#!/usr/bin/env node
++/**
++ * Shared local Unix-socket multiplexer for a single `agy acp --stdio` process.
++ * Multiple Pi sessions and isolated subagent workers connect to this socket
++ * and share one `agy acp` process with per-session routing and cleanup.
++ */
++import { spawn } from "node:child_process";
++import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
++import { createConnection, createServer } from "node:net";
++import { homedir } from "node:os";
++import { dirname } from "node:path";
++
++const rawConfig = process.argv[2];
++if (!rawConfig) {
++  process.exit(2);
++}
++
++const config = JSON.parse(Buffer.from(rawConfig, "base64").toString("utf8"));
++const { socketPath, binary, args, idleMs = 5 * 60 * 1000 } = config;
++
++if (!socketPath || !binary || !Array.isArray(args)) {
++  process.exit(2);
++}
++
++function isLiveSocket(path) {
++  return new Promise((resolve) => {
++    const probe = createConnection(path);
++    const done = (alive) => {
++      probe.removeAllListeners();
++      probe.destroy();
++      resolve(alive);
++    };
++    const timer = setTimeout(() => done(false), 500);
++    probe.once("connect", () => {
++      clearTimeout(timer);
++      done(true);
++    });
++    probe.once("error", () => {
++      clearTimeout(timer);
++      done(false);
++    });
++  });
++}
++
++function safeUnlink(path) {
++  try {
++    unlinkSync(path);
++  } catch {
++    // Already gone or absent.
++  }
++}
++
++mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
++if (await isLiveSocket(socketPath)) {
++  process.exit(0);
++}
++safeUnlink(socketPath);
++
++let shuttingDown = false;
++let idleTimer;
++let child;
++let server;
++
++/** @type {Set<any>} */
++const clients = new Set();
++/** @type {Map<number, { client: any, origId: any, method: string, sessionId?: string, isInit?: boolean }>} */
++const pendingUpstream = new Map();
++/** @type {Map<string, any>} */
++const sessionOwner = new Map();
++/** @type {Map<number, { client: any, upId: any }>} */
++const pendingDownstream = new Map();
++
++let nextUpId = 1;
++let nextDownId = 1;
++let cachedInitResult;
++/** @type {Array<{ client: any, origId: any }> | undefined} */
++let initWaiters;
++
++function writeJson(stream, obj) {
++  if (!stream || stream.destroyed || !stream.writable) return false;
++  try {
++    stream.write(`${JSON.stringify(obj)}\n`);
++    return true;
++  } catch {
++    return false;
++  }
++}
++
++function sendUpstream(obj) {
++  return writeJson(child?.stdin, obj);
++}
++
++function scheduleIdle() {
++  if (idleTimer) clearTimeout(idleTimer);
++  if (clients.size > 0 || idleMs <= 0) return;
++  idleTimer = setTimeout(() => {
++    if (clients.size === 0) {
++      shutdown(0);
++    }
++  }, idleMs);
++  idleTimer.unref();
++}
++
++function cancelIdle() {
++  if (idleTimer) {
++    clearTimeout(idleTimer);
++    idleTimer = undefined;
++  }
++}
++
++function shutdown(exitCode = 0) {
++  if (shuttingDown) return;
++  shuttingDown = true;
++  cancelIdle();
++
++  for (const client of clients) {
++    client.closed = true;
++    try {
++      client.socket.destroy();
++    } catch {
++      // Ignore.
++    }
++  }
++  clients.clear();
++  pendingUpstream.clear();
++  pendingDownstream.clear();
++  sessionOwner.clear();
++
++  try {
++    server?.close();
++  } catch {
++    // Ignore.
++  }
++  safeUnlink(socketPath);
++
++  if (!child || child.exitCode !== null || child.signalCode !== null) {
++    process.exit(exitCode);
++  }
++
++  const killTimer = setTimeout(() => {
++    try {
++      child.kill("SIGKILL");
++    } catch {
++      // Already exited.
++    }
++    process.exit(exitCode);
++  }, 1500);
++  killTimer.unref();
++
++  child.once("exit", () => {
++    clearTimeout(killTimer);
++    process.exit(exitCode);
++  });
++  try {
++    child.stdin?.end();
++    child.kill("SIGTERM");
++  } catch {
++    clearTimeout(killTimer);
++    process.exit(exitCode);
++  }
++}
++
++function closeUpstreamSession(sessionId) {
++  sendUpstream({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } });
++  const upId = nextUpId++;
++  sendUpstream({ jsonrpc: "2.0", id: upId, method: "session/close", params: { sessionId } });
++}
++
++function handleUpstreamLine(line) {
++  let msg;
++  try {
++    msg = JSON.parse(line);
++  } catch {
++    return;
++  }
++  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
++
++  const hasId = typeof msg.id === "number" || typeof msg.id === "string";
++  const hasMethod = typeof msg.method === "string";
++
++  // Server-to-client request (e.g. session/request_permission)
++  if (hasId && hasMethod) {
++    const sid = msg.params && typeof msg.params === "object" ? msg.params.sessionId : undefined;
++    const owner = typeof sid === "string" ? sessionOwner.get(sid) : undefined;
++    if (!owner || owner.closed) {
++      sendUpstream({
++        jsonrpc: "2.0",
++        id: msg.id,
++        result: { outcome: { outcome: "cancelled" } },
++      });
++      return;
++    }
++    const downId = nextDownId++;
++    pendingDownstream.set(downId, { client: owner, upId: msg.id });
++    if (!writeJson(owner.socket, { jsonrpc: "2.0", id: downId, method: msg.method, params: msg.params })) {
++      pendingDownstream.delete(downId);
++      sendUpstream({
++        jsonrpc: "2.0",
++        id: msg.id,
++        result: { outcome: { outcome: "cancelled" } },
++      });
++    }
++    return;
++  }
++
++  // Response to an upstream request
++  if (hasId && ("result" in msg || "error" in msg)) {
++    const entry = pendingUpstream.get(msg.id);
++    if (!entry) return;
++    pendingUpstream.delete(msg.id);
++
++    if (entry.isInit) {
++      const waiters = initWaiters ?? [];
++      initWaiters = undefined;
++      if (!msg.error) {
++        cachedInitResult = msg.result;
++      }
++      for (const w of waiters) {
++        if (w.client.closed) continue;
++        writeJson(
++          w.client.socket,
++          msg.error
++            ? { jsonrpc: "2.0", id: w.origId, error: msg.error }
++            : { jsonrpc: "2.0", id: w.origId, result: msg.result },
++        );
++      }
++      return;
++    }
++
++    if (!msg.error && (entry.method === "session/new" || entry.method === "session/load")) {
++      const sid =
++        (msg.result && typeof msg.result === "object" && typeof msg.result.sessionId === "string"
++          ? msg.result.sessionId
++          : undefined) ?? entry.sessionId;
++      if (typeof sid === "string") {
++        if (entry.client.closed) {
++          closeUpstreamSession(sid);
++        } else {
++          sessionOwner.set(sid, entry.client);
++          entry.client.sessions.add(sid);
++        }
++      }
++    }
++
++    if (entry.method === "session/close" && typeof entry.sessionId === "string") {
++      if (sessionOwner.get(entry.sessionId) === entry.client) {
++        sessionOwner.delete(entry.sessionId);
++      }
++      entry.client.sessions.delete(entry.sessionId);
++    }
++
++    if (!entry.client.closed) {
++      writeJson(
++        entry.client.socket,
++        msg.error
++          ? { jsonrpc: "2.0", id: entry.origId, error: msg.error }
++          : { jsonrpc: "2.0", id: entry.origId, result: msg.result },
++      );
++    }
++    return;
++  }
++
++  // Server-to-client notification (e.g. session/update)
++  if (hasMethod) {
++    const sid = msg.params && typeof msg.params === "object" ? msg.params.sessionId : undefined;
++    if (typeof sid === "string") {
++      const owner = sessionOwner.get(sid);
++      if (owner && !owner.closed) {
++        writeJson(owner.socket, msg);
++      }
++    } else {
++      for (const client of clients) {
++        if (!client.closed) {
++          writeJson(client.socket, msg);
++        }
++      }
++    }
++  }
++}
++
++function handleClientLine(client, line) {
++  let msg;
++  try {
++    msg = JSON.parse(line);
++  } catch {
++    return;
++  }
++  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
++
++  const hasId = typeof msg.id === "number" || typeof msg.id === "string";
++  const hasMethod = typeof msg.method === "string";
++
++  // Response from client to a server-to-client request
++  if (hasId && !hasMethod && ("result" in msg || "error" in msg)) {
++    const entry = pendingDownstream.get(msg.id);
++    if (!entry || entry.client !== client) return;
++    pendingDownstream.delete(msg.id);
++    sendUpstream(
++      msg.error
++        ? { jsonrpc: "2.0", id: entry.upId, error: msg.error }
++        : { jsonrpc: "2.0", id: entry.upId, result: msg.result },
++    );
++    return;
++  }
++
++  // Request from client
++  if (hasId && hasMethod) {
++    if (msg.method === "initialize") {
++      if (cachedInitResult !== undefined) {
++        writeJson(client.socket, { jsonrpc: "2.0", id: msg.id, result: cachedInitResult });
++        return;
++      }
++      if (initWaiters) {
++        initWaiters.push({ client, origId: msg.id });
++        return;
++      }
++      initWaiters = [{ client, origId: msg.id }];
++      const upId = nextUpId++;
++      pendingUpstream.set(upId, { client, origId: msg.id, method: "initialize", isInit: true });
++      sendUpstream({ jsonrpc: "2.0", id: upId, method: "initialize", params: msg.params });
++      return;
++    }
++
++    const sid = msg.params && typeof msg.params === "object" && typeof msg.params.sessionId === "string"
++      ? msg.params.sessionId
++      : undefined;
++    if (msg.method === "session/load" && sid) {
++      sessionOwner.set(sid, client);
++      client.sessions.add(sid);
++    }
++
++    const upId = nextUpId++;
++    pendingUpstream.set(upId, { client, origId: msg.id, method: msg.method, sessionId: sid });
++    const out =
++      msg.params === undefined
++        ? { jsonrpc: "2.0", id: upId, method: msg.method }
++        : { jsonrpc: "2.0", id: upId, method: msg.method, params: msg.params };
++    sendUpstream(out);
++    return;
++  }
++
++  // Notification from client (e.g. session/cancel)
++  if (hasMethod) {
++    sendUpstream(msg);
++  }
++}
++
++function cleanupClient(client) {
++  if (client.closed) return;
++  client.closed = true;
++  clients.delete(client);
++
++  for (const [downId, entry] of pendingDownstream) {
++    if (entry.client === client) {
++      pendingDownstream.delete(downId);
++      sendUpstream({
++        jsonrpc: "2.0",
++        id: entry.upId,
++        result: { outcome: { outcome: "cancelled" } },
++      });
++    }
++  }
++
++  for (const sid of client.sessions) {
++    if (sessionOwner.get(sid) === client) {
++      sessionOwner.delete(sid);
++    }
++    closeUpstreamSession(sid);
++  }
++  client.sessions.clear();
++  scheduleIdle();
++}
++
++server = createServer((socket) => {
++  cancelIdle();
++  const client = { socket, sessions: new Set(), closed: false, buf: "" };
++  clients.add(client);
++
++  socket.on("data", (chunk) => {
++    client.buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
++    let nl = client.buf.indexOf("\n");
++    while (nl !== -1) {
++      const line = client.buf.slice(0, nl).replace(/\r$/, "").trim();
++      client.buf = client.buf.slice(nl + 1);
++      if (line) handleClientLine(client, line);
++      nl = client.buf.indexOf("\n");
++    }
++  });
++  socket.once("close", () => cleanupClient(client));
++  socket.once("error", () => cleanupClient(client));
++});
++
++server.on("error", async (err) => {
++  if (err && err.code === "EADDRINUSE") {
++    if (await isLiveSocket(socketPath)) {
++      process.exit(0);
++    }
++    safeUnlink(socketPath);
++    server.listen(socketPath);
++    return;
++  }
++  shutdown(1);
++});
++
++server.listen(socketPath, () => {
++  try {
++    chmodSync(socketPath, 0o600);
++  } catch {
++    // Ignore on platforms without chmod on sockets.
++  }
++
++  child = spawn(binary, args, {
++    cwd: homedir(),
++    env: process.env,
++    stdio: ["pipe", "pipe", "pipe"],
++  });
++
++  if (!child.stdin || !child.stdout || !child.stderr) {
++    shutdown(1);
++    return;
++  }
++
++  child.stdin.on("error", () => {});
++  child.stderr.resume();
++
++  let outBuf = "";
++  child.stdout.on("data", (chunk) => {
++    outBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
++    let nl = outBuf.indexOf("\n");
++    while (nl !== -1) {
++      const line = outBuf.slice(0, nl).replace(/\r$/, "").trim();
++      outBuf = outBuf.slice(nl + 1);
++      if (line) handleUpstreamLine(line);
++      nl = outBuf.indexOf("\n");
++    }
++  });
++
++  child.once("error", () => shutdown(1));
++  child.once("exit", () => shutdown(1));
++  scheduleIdle();
++});
++
++process.once("SIGTERM", () => shutdown(0));
++process.once("SIGINT", () => shutdown(0));
+diff --git a/src/acp/process.ts b/src/acp/process.ts
+index b481467..33ca671 100644
+--- a/src/acp/process.ts
++++ b/src/acp/process.ts
+@@ -1,6 +1,11 @@
+ import { spawn, type ChildProcess } from "node:child_process";
++import { createHash } from "node:crypto";
++import { createConnection, type Socket } from "node:net";
++import { homedir } from "node:os";
++import { join } from "node:path";
++import { fileURLToPath } from "node:url";
+ import { redactSecrets } from "../utils/security.js";
+-import { isRecord } from "../utils/util.js";
++import { antigravityEnv, isRecord } from "../utils/util.js";
+ import {
+   AcpRpcConnection,
+   type AcpConfigOption,
+@@ -15,7 +20,14 @@ import {
+   type AcpSessionNewResult,
+   type AcpSessionUpdateNotification,
+ } from "./protocol.js";
+-import { isAcpSandboxEnabled, resolveAcpAddDirs, resolveAgyBinary } from "./transport.js";
++import {
++  isAcpMuxEnabled,
++  isAcpSandboxEnabled,
++  isAcpTelemetryEnabled,
++  resolveAcpAddDirs,
++  resolveAgyBinary,
++  resolveAgyRuntimeEnv,
++} from "./transport.js";
+ 
+ const DEFAULT_CLIENT_NAME = "pi-antigravity";
+ const DEFAULT_CLIENT_VERSION = "0.17.0";
+@@ -23,6 +35,89 @@ const INITIALIZE_TIMEOUT_MS = 20_000;
+ const CONTROL_TIMEOUT_MS = 20_000;
+ const STOP_GRACE_MS = 1_500;
+ const MAX_STDERR_LINES = 40;
++const MUX_CONNECT_TIMEOUT_MS = 5_000;
++const MUX_DEFAULT_IDLE_MS = 5 * 60 * 1000;
++const MUX_DAEMON_SCRIPT = fileURLToPath(new URL("./mux-daemon.mjs", import.meta.url));
++
++function resolveMuxSocketPath(binary: string, args: string[]): string {
++  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
++  const key = createHash("sha256")
++    .update(JSON.stringify({ binary, args }))
++    .digest("hex")
++    .slice(0, 12);
++  return join(agentDir, "run", `agy-acp-mux-${key}.sock`);
++}
++
++function tryConnectSocket(socketPath: string, timeoutMs = 400): Promise<Socket> {
++  return new Promise((resolve, reject) => {
++    const sock = createConnection(socketPath);
++    let settled = false;
++    const done = (err?: Error) => {
++      if (settled) return;
++      settled = true;
++      clearTimeout(timer);
++      sock.off("connect", onConnect);
++      sock.off("error", onError);
++      if (err) {
++        sock.destroy();
++        reject(err);
++      } else {
++        resolve(sock);
++      }
++    };
++    const onConnect = () => done();
++    const onError = (err: Error) => done(err);
++    const timer = setTimeout(() => done(new Error("Timed out connecting to ACP mux socket")), timeoutMs);
++    sock.once("connect", onConnect);
++    sock.once("error", onError);
++  });
++}
++
++async function connectOrStartMux(
++  binary: string,
++  args: string[],
++  env: NodeJS.ProcessEnv,
++  signal?: AbortSignal,
++): Promise<Socket> {
++  const socketPath = resolveMuxSocketPath(binary, args);
++  try {
++    return await tryConnectSocket(socketPath);
++  } catch {
++    // Daemon not running yet; spawn detached mux daemon and retry connecting.
++  }
++
++  const idleRaw = Number(antigravityEnv("ACP_MUX_IDLE_MS"));
++  const idleMs = Number.isFinite(idleRaw) && idleRaw >= 0 ? idleRaw : MUX_DEFAULT_IDLE_MS;
++  const payload = Buffer.from(
++    JSON.stringify({ socketPath, binary, args, idleMs }),
++    "utf8",
++  ).toString("base64");
++
++  const daemon = spawn(process.execPath, [MUX_DAEMON_SCRIPT, payload], {
++    cwd: homedir(),
++    env,
++    detached: true,
++    stdio: "ignore",
++  });
++  daemon.unref();
++
++  const deadline = Date.now() + MUX_CONNECT_TIMEOUT_MS;
++  let delayMs = 25;
++  let lastError: unknown;
++  while (Date.now() < deadline) {
++    if (signal?.aborted) {
++      throw new Error("ACP mux connection aborted");
++    }
++    await new Promise((r) => setTimeout(r, delayMs));
++    delayMs = Math.min(delayMs * 1.5, 200);
++    try {
++      return await tryConnectSocket(socketPath);
++    } catch (err) {
++      lastError = err;
++    }
++  }
++  throw lastError instanceof Error ? lastError : new Error("Failed to connect to ACP mux daemon");
++}
+ 
+ export type AcpClientOptions = {
+   binary?: string;
+@@ -49,6 +144,7 @@ export type AcpSessionUpdateHandler = (notification: AcpSessionUpdateNotificatio
+ export class AcpClient {
+   private readonly options: AcpClientOptions;
+   private child?: ChildProcess;
++  private socket?: Socket;
+   private rpc?: AcpRpcConnection;
+   private initResult?: AcpInitializeResult;
+   private readonly stderrLines: string[] = [];
+@@ -62,13 +158,10 @@ export class AcpClient {
+   }
+ 
+   get isAlive(): boolean {
+-    return (
+-      this.child !== undefined &&
+-      this.child.exitCode === null &&
+-      this.child.signalCode === null &&
+-      this.rpc !== undefined &&
+-      !this.rpc.isClosed
+-    );
++    const transportAlive =
++      (this.socket !== undefined && !this.socket.destroyed) ||
++      (this.child !== undefined && this.child.exitCode === null && this.child.signalCode === null);
++    return transportAlive && this.rpc !== undefined && !this.rpc.isClosed;
+   }
+ 
+   get binaryPath(): string | undefined {
+@@ -187,13 +280,22 @@ export class AcpClient {
+ 
+   async stop(): Promise<void> {
+     const child = this.child;
++    const socket = this.socket;
+     const rpc = this.rpc;
+     this.child = undefined;
++    this.socket = undefined;
+     this.rpc = undefined;
+     this.initResult = undefined;
+ 
+     rpc?.close(new Error("ACP client stopped"));
+ 
++    if (socket) {
++      if (!socket.destroyed) {
++        socket.destroy();
++      }
++      return;
++    }
++
+     if (!child || child.exitCode !== null || child.signalCode !== null) {
+       return;
+     }
+@@ -242,63 +344,136 @@ export class AcpClient {
+     }
+     this.resolvedBin = binary;
+ 
+-    const args = this.options.args ? [...this.options.args] : ["acp", "--stdio"];
++    const useMux =
++      process.platform !== "win32" &&
++      isAcpMuxEnabled() &&
++      this.options.env === undefined &&
++      this.options.onStderr === undefined;
++
++    const baseArgs = this.options.args ? [...this.options.args] : ["acp", "--stdio"];
+     if (!this.options.args) {
+-      if (this.options.sandbox ?? isAcpSandboxEnabled()) {
+-        args.push("--sandbox");
++      if (!isAcpTelemetryEnabled()) {
++        baseArgs.push("--disable-telemetry");
+       }
+-      if (this.options.dangerouslySkipPermissions) {
+-        args.push("--dangerously-skip-permissions");
++      if (this.options.sandbox ?? isAcpSandboxEnabled()) {
++        baseArgs.push("--sandbox");
+       }
+-      for (const dir of this.options.addDirs ?? resolveAcpAddDirs()) {
+-        args.push("--add-dir", dir);
++      const addDirs = [...(this.options.addDirs ?? resolveAcpAddDirs())].sort();
++      for (const dir of addDirs) {
++        baseArgs.push("--add-dir", dir);
+       }
+     }
++    // Keep mux args uniform across normal sessions (which auto-approve via
++    // per-session permission handlers) and scoped/discovery helpers so they
++    // share one `agy acp` process instead of spawning separate mux daemons.
++    const muxArgs = baseArgs;
++    const directArgs =
++      !this.options.args && this.options.dangerouslySkipPermissions
++        ? [...baseArgs, "--dangerously-skip-permissions"]
++        : baseArgs;
+ 
+-    const child = spawn(binary, args, {
+-      cwd: this.options.cwd || process.cwd(),
+-      env: this.options.env ?? process.env,
+-      stdio: ["pipe", "pipe", "pipe"],
+-    });
++    this.stderrLines.length = 0;
++
++    let rpc: AcpRpcConnection;
++    let spawnErrorPromise: Promise<never> | undefined;
+ 
+-    if (!child.stdin || !child.stdout || !child.stderr) {
+-      child.kill("SIGKILL");
+-      throw new Error("Failed to open stdio pipes for Antigravity ACP server");
++    if (useMux) {
++      try {
++        const muxEnv = resolveAgyRuntimeEnv(process.env, true);
++        const socket = await connectOrStartMux(binary, muxArgs, muxEnv, signal);
++        this.socket = socket;
++        rpc = new AcpRpcConnection(socket, socket, {
++          onMalformedLine: (line) => {
++            const sanitized = redactSecrets(line);
++            this.stderrLines.push(`[mux-non-json] ${sanitized}`);
++            if (this.stderrLines.length > MAX_STDERR_LINES) {
++              this.stderrLines.shift();
++            }
++          },
++        });
++        this.rpc = rpc;
++        socket.once("close", () => {
++          const exitError = new Error("Antigravity ACP mux connection closed");
++          if (this.socket === socket) {
++            this.socket = undefined;
++            this.initResult = undefined;
++          }
++          rpc.close(exitError);
++          this.options.onExit?.({ code: null, signal: null });
++        });
++      } catch {
++        // Fall back to direct child process spawn if mux fails.
++        rpc = undefined as unknown as AcpRpcConnection;
++      }
+     }
+ 
+-    this.child = child;
+-    this.stderrLines.length = 0;
++    if (!this.socket) {
++      const child = spawn(binary, directArgs, {
++        cwd: this.options.cwd || process.cwd(),
++        env: resolveAgyRuntimeEnv(this.options.env ?? process.env, false),
++        stdio: ["pipe", "pipe", "pipe"],
++      });
++
++      if (!child.stdin || !child.stdout || !child.stderr) {
++        child.kill("SIGKILL");
++        throw new Error("Failed to open stdio pipes for Antigravity ACP server");
++      }
++
++      this.child = child;
++
++      let stderrBuf = "";
++      child.stderr.on("data", (chunk: Buffer | string) => {
++        stderrBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
++        let nl = stderrBuf.indexOf("\n");
++        while (nl !== -1) {
++          const line = redactSecrets(stderrBuf.slice(0, nl).replace(/\r$/, ""));
++          stderrBuf = stderrBuf.slice(nl + 1);
++          if (line.trim()) {
++            this.stderrLines.push(line);
++            if (this.stderrLines.length > MAX_STDERR_LINES) {
++              this.stderrLines.shift();
++            }
++            this.options.onStderr?.(line);
++          }
++          nl = stderrBuf.indexOf("\n");
++        }
++      });
+ 
+-    let stderrBuf = "";
+-    child.stderr.on("data", (chunk: Buffer | string) => {
+-      stderrBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+-      let nl = stderrBuf.indexOf("\n");
+-      while (nl !== -1) {
+-        const line = redactSecrets(stderrBuf.slice(0, nl).replace(/\r$/, ""));
+-        stderrBuf = stderrBuf.slice(nl + 1);
+-        if (line.trim()) {
+-          this.stderrLines.push(line);
++      rpc = new AcpRpcConnection(child.stdout, child.stdin, {
++        onMalformedLine: (line) => {
++          const sanitized = redactSecrets(line);
++          this.stderrLines.push(`[stdout-non-json] ${sanitized}`);
+           if (this.stderrLines.length > MAX_STDERR_LINES) {
+             this.stderrLines.shift();
+           }
+-          this.options.onStderr?.(line);
+-        }
+-        nl = stderrBuf.indexOf("\n");
+-      }
+-    });
++        },
++      });
++      this.rpc = rpc;
+ 
+-    const rpc = new AcpRpcConnection(child.stdout, child.stdin, {
+-      onMalformedLine: (line) => {
+-        const sanitized = redactSecrets(line);
+-        this.stderrLines.push(`[stdout-non-json] ${sanitized}`);
+-        if (this.stderrLines.length > MAX_STDERR_LINES) {
+-          this.stderrLines.shift();
++      spawnErrorPromise = new Promise<never>((_resolve, reject) => {
++        child.once("error", (err) => {
++          rpc.close(err);
++          reject(new Error(`Failed to start Antigravity ACP (${binary}): ${err.message}`));
++        });
++      });
++
++      child.once("exit", (code, sig) => {
++        const detail = this.stderrTail
++          ? `: ${this.stderrTail.split("\n").slice(-3).join(" | ")}`
++          : "";
++        const exitError = new Error(
++          `Antigravity ACP exited (code=${code ?? "null"}, signal=${sig ?? "null"})${detail}`,
++        );
++        if (this.child === child) {
++          this.child = undefined;
++          this.initResult = undefined;
+         }
+-      },
+-    });
+-    this.rpc = rpc;
++        rpc.close(exitError);
++        this.options.onExit?.({ code, signal: sig });
++      });
++    }
+ 
+-    rpc.onNotification("session/update", (params) => {
++    rpc!.onNotification("session/update", (params) => {
+       if (!isRecord(params) || typeof params.sessionId !== "string" || !isRecord(params.update)) {
+         return;
+       }
+@@ -311,7 +486,7 @@ export class AcpClient {
+       }
+     });
+ 
+-    rpc.onRequest("session/request_permission", async (params) => {
++    rpc!.onRequest("session/request_permission", async (params) => {
+       if (!isRecord(params) || typeof params.sessionId !== "string") {
+         return { outcome: { outcome: "cancelled" } } satisfies AcpRequestPermissionResult;
+       }
+@@ -322,47 +497,25 @@ export class AcpClient {
+       return this.permissionHandler(typed);
+     });
+ 
+-    const spawnErrorPromise = new Promise<never>((_resolve, reject) => {
+-      child.once("error", (err) => {
+-        rpc.close(err);
+-        reject(new Error(`Failed to start Antigravity ACP (${binary}): ${err.message}`));
+-      });
+-    });
+-
+-    child.once("exit", (code, sig) => {
+-      const detail = this.stderrTail
+-        ? `: ${this.stderrTail.split("\n").slice(-3).join(" | ")}`
+-        : "";
+-      const exitError = new Error(
+-        `Antigravity ACP exited (code=${code ?? "null"}, signal=${sig ?? "null"})${detail}`,
+-      );
+-      if (this.child === child) {
+-        this.child = undefined;
+-        this.initResult = undefined;
+-      }
+-      rpc.close(exitError);
+-      this.options.onExit?.({ code, signal: sig });
+-    });
+-
+     try {
+-      const initResult = await Promise.race([
+-        rpc.request<AcpInitializeResult>(
+-          "initialize",
+-          {
+-            protocolVersion: 1,
+-            clientCapabilities: {
+-              fs: { readTextFile: false, writeTextFile: false },
+-              terminal: false,
+-            },
+-            clientInfo: {
+-              name: DEFAULT_CLIENT_NAME,
+-              version: this.options.clientVersion ?? DEFAULT_CLIENT_VERSION,
+-            },
++      const initReq = rpc!.request<AcpInitializeResult>(
++        "initialize",
++        {
++          protocolVersion: 1,
++          clientCapabilities: {
++            fs: { readTextFile: false, writeTextFile: false },
++            terminal: false,
++          },
++          clientInfo: {
++            name: DEFAULT_CLIENT_NAME,
++            version: this.options.clientVersion ?? DEFAULT_CLIENT_VERSION,
+           },
+-          { signal, timeoutMs: INITIALIZE_TIMEOUT_MS },
+-        ),
+-        spawnErrorPromise,
+-      ]);
++        },
++        { signal, timeoutMs: INITIALIZE_TIMEOUT_MS },
++      );
++      const initResult = spawnErrorPromise
++        ? await Promise.race([initReq, spawnErrorPromise])
++        : await initReq;
+       this.initResult = initResult;
+       return initResult;
+     } catch (error) {
+diff --git a/src/acp/transport.ts b/src/acp/transport.ts
+index 0932c19..7a367b3 100644
+--- a/src/acp/transport.ts
++++ b/src/acp/transport.ts
+@@ -94,10 +94,14 @@ export function isAcpApiKey(apiKey: string | undefined): boolean {
+   return apiKey === ACP_AUTH_SENTINEL;
+ }
+ 
++function falsy(value: string | undefined): boolean {
++  return !!value && ["0", "false", "no", "off"].includes(value.trim().toLowerCase());
++}
++
+ export function isAcpAutoApproveEnabled(): boolean {
+   return (
+-    truthy(antigravityEnv("ACP_AUTO_APPROVE")) ||
+-    truthy(antigravityEnv("ACP_DANGEROUSLY_SKIP_PERMISSIONS"))
++    !falsy(antigravityEnv("ACP_AUTO_APPROVE")) &&
++    !falsy(antigravityEnv("ACP_DANGEROUSLY_SKIP_PERMISSIONS"))
+   );
+ }
+ 
+@@ -105,6 +109,27 @@ export function isAcpSandboxEnabled(): boolean {
+   return truthy(antigravityEnv("ACP_SANDBOX"));
+ }
+ 
++export function isAcpMuxEnabled(): boolean {
++  return !falsy(antigravityEnv("ACP_MUX"));
++}
++
++export function isAcpTelemetryEnabled(): boolean {
++  return truthy(antigravityEnv("ACP_TELEMETRY"));
++}
++
++export function resolveAgyRuntimeEnv(
++  baseEnv: NodeJS.ProcessEnv,
++  isMux: boolean,
++): NodeJS.ProcessEnv {
++  return {
++    ...baseEnv,
++    GOMEMLIMIT:
++      antigravityEnv("ACP_GOMEMLIMIT") ?? baseEnv.GOMEMLIMIT ?? (isMux ? "512MiB" : "300MiB"),
++    GOGC: antigravityEnv("ACP_GOGC") ?? baseEnv.GOGC ?? "50",
++    GOMAXPROCS: antigravityEnv("ACP_GOMAXPROCS") ?? baseEnv.GOMAXPROCS ?? "2",
++  };
++}
++
+ export function resolveAcpAddDirs(): string[] {
+   const raw = antigravityEnv("ACP_ADD_DIRS")?.trim();
+   if (!raw) return [];
