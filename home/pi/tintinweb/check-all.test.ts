@@ -4,7 +4,7 @@
 // Needs Node, Bun, Git, Python and a Pi install. The model checks run when JAVA,
 // TLC_JAR and EVERYSTATE are set. Never touches ~/.pi.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pi = process.env.PI_DIR ?? join(homedir(), '.bun/install/global/node_modules/@earendil-works/pi-coding-agent');
-const bg = process.env.PI_BG_EXTENSION ?? join(homedir(), '.pi/agent/npm/node_modules/pi-background-tasks/dist/extensions/background-tasks.js');
+// Optional: the old pi-background-tasks, if still installed, reproduces the original crash warnings
+const oldBg = join(homedir(), '.pi/agent/npm/node_modules/pi-background-tasks/dist/extensions/background-tasks.js');
+const bg = process.env.PI_BG_EXTENSION ?? (existsSync(oldBg) ? oldBg : '');
 const globals = dirname(dirname(pi));
 const { JAVA, TLC_JAR, EVERYSTATE } = process.env;
 let tmp, lab, pkg;
@@ -38,7 +40,7 @@ after(() => tmp && rmSync(tmp, { recursive: true, force: true }));
 
 test('compatibility: router and reload guard', t => bun(t, join(here, '../subagent-compat.test.ts')));
 test('stability: eviction', t => run(t, 'node', [join(here, 'eviction.test.ts'), pi], { TINTINWEB_PACKAGE: pkg }));
-test('stability: slow shutdown and crash control', t => run(t, 'node', [join(here, 'stability.test.ts'), pi, lab, bg]));
+test('stability: slow shutdown and crash control', t => run(t, 'node', [join(here, 'stability.test.ts'), pi, lab, ...(bg ? [bg] : [])]));
 test('bridge: randomized properties', t => run(t, 'node', [join(here, 'isolation/properties.test.ts')]));
 test('bridge: steering, failed reload and eviction', t => run(t, 'node', [join(here, 'isolation/steering.test.ts')]));
 test('reload guard against the staged RPC', t => bun(t, join(here, 'isolation/reload-guard.test.ts'), lab));

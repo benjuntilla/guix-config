@@ -10,7 +10,8 @@ const [, , pi, staged, bg] = process.argv;
 const control = mkdtempSync(join(tmpdir(), 'pi-eviction-control-'));
 function check(folder, mode, fails = false) {
   const {status,stdout,stderr,error} = spawnSync(process.execPath,[join(here,'eviction.test.ts'),resolve(pi)],{
-    env: { PATH: process.env.PATH, SLOW:mode, REAL_BG:resolve(bg),
+    // The real pi-background-tasks reproduces the original warnings; the slow fixture alone still covers the race
+    env: { PATH: process.env.PATH, SLOW:mode, ...(bg && { REAL_BG: resolve(bg) }),
       TINTINWEB_PACKAGE:resolve(folder,'node_modules/@tintinweb/pi-subagents') },
     encoding:'utf8',timeout:26000 });
   if (error) throw error;
