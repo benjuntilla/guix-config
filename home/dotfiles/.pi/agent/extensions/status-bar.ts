@@ -18,7 +18,6 @@ export const ICONS: Record<string, string> = {
 	"google-antigravity": "✦",
 	"github-copilot": "◉",
 	"github-copilot-auto": "◉",
-	"cursor-acp": "⌖",
 	xai: "𝕏",
 	openrouter: "⇄",
 	opencode: "⌬",

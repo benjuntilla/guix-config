@@ -79,7 +79,7 @@ export const DEFAULT_CONFIG: MultipassRouterConfig = {
 		{ provider: "openai-codex", model: "gpt-6.2-sol" },
 		{ provider: "gemini-app", model: "gemini-neon" },
 		{ provider: "opencode-go", model: "hy4-flash-free" },
-		{ provider: "cursor-acp", model: "grok-4.7" },
+		{ provider: "xai", model: "grok-4.7" },
 	],
 	exclude: ["opencode"],
 	excludeOrchestratorProvider: true,
@@ -1244,7 +1244,7 @@ export default function (pi: ExtensionAPI): void {
 		provider: VIRTUAL_PROVIDER,
 		id: VIRTUAL_ID,
 		name: "Multipass Auto",
-		// Chain providers (openai-codex, github-copilot, anthropic, gemini-app, cursor-acp)
+		// Chain providers (openai-codex, github-copilot, anthropic, gemini-app, xai)
 		// collectively span off..max; route() clamps to what the chosen physical model supports.
 		thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
 		// Conservative pre-response baseline across chain models; Pi switches to the

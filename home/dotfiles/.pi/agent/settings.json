@@ -27,7 +27,8 @@
         "antigravity/*",
         "opencode-go/*",
         "github-copilot/*",
-        "cursor-acp/*"
+        "xai/*",
+        "foundry/*"
       ]
     }
   },
@@ -42,7 +43,6 @@
     "npm:@sting8k/pi-vcc@0.12.1",
     "npm:@narumitw/pi-goal@0.55.11",
     "npm:@opencode/console@0.1.16",
-    "npm:pi-cursor-acp-provider@0.1.4",
     "npm:@gotgenes/pi-anthropic-auth",
     "npm:pi-gemini-app@0.1.23",
     "npm:pi-compact-tools@0.18.0",

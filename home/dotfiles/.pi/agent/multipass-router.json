@@ -17,7 +17,7 @@
       "model": "kimi-k3.1-pro"
     },
     {
-      "provider": "cursor-acp",
+      "provider": "xai",
       "model": "grok-4.7"
     },
     {
