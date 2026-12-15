@@ -4,6 +4,7 @@
   "defaultProvider": "gemini-app",
   "defaultModel": "gemini-neon",
   "defaultThinkingLevel": "high",
+  "defaultTools": ["+codemode"],
   "extensions": [
     "+extensions/discord-inbound.ts",
     "+extensions/reload-runtime.ts",
@@ -40,7 +41,8 @@
     "npm:pi-cursor-acp-provider@0.1.4",
     "npm:@gotgenes/pi-anthropic-auth",
     "npm:pi-gemini-app@0.1.23",
-    "npm:pi-background-tasks@2.6.10"
+    "npm:pi-background-tasks@2.6.10",
+    "npm:pi-compact-tools@0.18.0"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
