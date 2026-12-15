@@ -2,7 +2,7 @@
 // environment, not the parent's in-memory credentials or session.
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { appendFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runBackgroundAgent } from './agent-worker.ts';
 
@@ -84,11 +84,13 @@ try {
     settingsManager,resourceLoader:loader,sessionManager:SessionManager.inMemory(cwd)}));
   // Only the router and Tintinweb are required. Other extensions are kept for their
   // providers; their bind errors (e.g. opencode's MCP servers, with MCP off) are not fatal.
+  // They go to a log file, since the worker shares the parent's terminal and would print over its TUI.
   const required = p => real(p) === real(router) || /[\\/]@tintinweb[\\/]pi-subagents[\\/]/.test(real(p));
   const errors = [];
   await session.bindExtensions({onError: e => {
     const line = `${e.extensionPath} (${e.event}): ${e.error}`;
-    if (required(e.extensionPath)) errors.push(line); else console.error('worker: ignoring', line);
+    if (required(e.extensionPath)) errors.push(line);
+    else try { appendFileSync(join(agentDir, 'tintinweb-worker.log'), `${new Date().toISOString()} ${process.pid} ignoring ${line}\n`); } catch {}
   }});
   if (errors.length) throw Error(`Worker extension initialization failed: ${errors.join('; ')}`);
   const result = await runBackgroundAgent(session,port,prompt,params);
