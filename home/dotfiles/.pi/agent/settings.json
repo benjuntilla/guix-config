@@ -42,7 +42,8 @@
     "npm:@gotgenes/pi-anthropic-auth",
     "npm:pi-gemini-app@0.1.23",
     "npm:pi-background-tasks@2.6.10",
-    "npm:pi-compact-tools@0.18.0"
+    "npm:pi-compact-tools@0.18.0",
+    "npm:pi-away@0.1.5"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
