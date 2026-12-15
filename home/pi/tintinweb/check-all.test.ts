@@ -1,6 +1,6 @@
 // Every off-profile acceptance check for GOAL.md, against what install.ts installs.
 //   npm test                                    (in home/pi/tintinweb)
-//   npm test -- --test-name-pattern=worker
+//   node --test --test-name-pattern=worker check-all.test.ts
 // Needs Node, Bun, Git, Python and a Pi install. The model checks run when JAVA,
 // TLC_JAR and EVERYSTATE are set. Never touches ~/.pi.
 import { execFileSync } from 'node:child_process';
