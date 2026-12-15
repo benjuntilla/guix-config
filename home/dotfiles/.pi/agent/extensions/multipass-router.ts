@@ -844,7 +844,7 @@ function combinedAbortSignal(timeoutMs: number, requestSignal?: AbortSignal): Ab
 	return timeoutSignal;
 }
 
-async function fetchProviderQuotaPercent(
+export async function fetchProviderQuotaPercent(
 	provider: string,
 	timeoutMs: number,
 	requestSignal?: AbortSignal,

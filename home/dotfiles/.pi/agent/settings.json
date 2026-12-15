@@ -11,7 +11,8 @@
     "+extensions/multipass-router.ts",
     "+extensions/ask-timeout.ts",
     "+extensions/osc133-prompts.ts",
-    "+extensions/suggested-replies.ts"
+    "+extensions/suggested-replies.ts",
+    "+extensions/status-bar.ts"
   ],
   "subagents": {
     "defaultModel": "multipass/auto",
