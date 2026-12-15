@@ -5,7 +5,8 @@
       "args": [
         "-c",
         "exec bun run --cwd \"$HOME/src/guix-config/home/pi/discord-mcp\" --shell=bun --silent start"
-      ]
+      ],
+      "enabled": false
     },
     "composio": {
       "url": "https://connect.composio.dev/mcp"
