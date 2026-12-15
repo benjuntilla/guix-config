@@ -5,11 +5,31 @@
 # it finds an agent that holds the signing key and runs ssh-keygen with it.
 # Long-lived shells (Rex, tmux) keep an SSH_AUTH_SOCK that died with the
 # login that started them, so this also looks at every forwarded agent
-# socket of the user's current ssh logins.
+# socket of the user's current ssh logins. When run inside a Rex session
+# with no agent holding the key, it temporarily forwards the agent from
+# $REX_SIGNING_HOST (default: macbook), signs, and tears the forward down.
+#
+# Non-signing calls (e.g. -Y verify / -Y find-principals) pass straight
+# through so `git log --show-signature` works without an agent.
 #
 # Set GIT_SIGNING_PUBKEY, or it uses user.signingkey ("key::..." or a path).
+# Set REX_SSH_AGENT_AUTO=0 to disable automatic Rex forwarding.
 # With no agent holding the key, signing fails, so the commit fails too
 # instead of going in unsigned.
+
+need_agent=0
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "-Y" ]; then
+    [ "$arg" = "sign" ] && need_agent=1
+    break
+  fi
+  case $arg in
+    -Ysign) need_agent=1; break ;;
+  esac
+  prev=$arg
+done
+[ "$need_agent" -eq 1 ] || exec ssh-keygen "$@"
 
 key=${GIT_SIGNING_PUBKEY:-$(git config --get user.signingkey)}
 case $key in
@@ -20,15 +40,79 @@ esac
 key=$(printf '%s\n' "$key" | awk '{print $1" "$2}')
 
 has_key() {
+  [ -n "$1" ] && [ -S "$1" ] && [ -O "$1" ] || return 1
   SSH_AUTH_SOCK=$1 ssh-add -L 2>/dev/null | awk '{print $1" "$2}' | grep -qxF "$key"
 }
 
 for s in "$SSH_AUTH_SOCK" /tmp/ssh-*/agent.*; do
-  [ -S "$s" ] && [ -O "$s" ] || continue
   if has_key "$s"; then
     SSH_AUTH_SOCK=$s exec ssh-keygen "$@"
   fi
 done
+
+if [ "${REX_SSH_AGENT_AUTO:-1}" != "0" ] && command -v rex >/dev/null 2>&1; then
+  whoami=$(rex --autostart=false --timeout 5s whoami --json 2>/dev/null || true)
+  session_id=$(printf '%s\n' "$whoami" | sed -n 's/.*"session_id":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  server_url=$(printf '%s\n' "$whoami" | sed -n 's/.*"url":[[:space:]]*"\(https:\/\/[^"]*\)".*/\1/p' | head -n 1)
+  mac_host=${REX_SIGNING_HOST:-macbook}
+
+  if [ -n "$session_id" ] && [ -n "$server_url" ]; then
+    fwd_label="sign-fwd-$$"
+    fwd_id=
+    started=0
+
+    cleanup() {
+      [ "$started" -eq 1 ] || return 0
+      started=0
+      rex --autostart=false --timeout 5s -S "$mac_host" kill "$fwd_label" >/dev/null 2>&1 || true
+      if [ -z "$fwd_id" ]; then
+        fwd_id=$(rex --autostart=false --timeout 5s forward ls -s "$session_id" 2>/dev/null \
+          | awk '/\/var\/run\/rex\/agent\// { print $2; exit }')
+      fi
+      if [ -n "$fwd_id" ]; then
+        rex --autostart=false --timeout 5s forward close -s "$session_id" "$fwd_id" >/dev/null 2>&1 || true
+      fi
+    }
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+    trap 'cleanup; exit 129' HUP
+    trap cleanup EXIT
+
+    if rex --autostart=false --timeout 5s -S "$mac_host" new "$fwd_label" --keep-open -- \
+         rex -S "$server_url" forward ssh-agent -s "$session_id" >/dev/null 2>&1; then
+      started=1
+      sock=
+      i=0
+      while [ "$i" -lt 32 ]; do
+        row=$(rex --autostart=false --timeout 5s forward ls -s "$session_id" 2>/dev/null \
+          | awk '$1 == "active" { for (j=3; j<=NF; j++) if ($j ~ /^\/var\/run\/rex\/agent\//) { print $2, $j; exit } }')
+        if [ -n "$row" ]; then
+          fwd_id=${row%% *}
+          listen_sock=${row#* }
+          if has_key "$SSH_AUTH_SOCK"; then
+            sock=$SSH_AUTH_SOCK
+            break
+          elif has_key "$listen_sock"; then
+            sock=$listen_sock
+            break
+          fi
+        fi
+        sleep 0.25
+        i=$((i + 1))
+      done
+
+      if [ -n "$sock" ]; then
+        rc=0
+        SSH_AUTH_SOCK=$sock ssh-keygen "$@" || rc=$?
+        cleanup
+        trap - EXIT INT TERM HUP
+        exit "$rc"
+      fi
+    fi
+    cleanup
+    trap - EXIT INT TERM HUP
+  fi
+fi
 
 echo "ssh-keygen-forwarded: no ssh-agent holds the signing key." >&2
 echo "Connect with agent forwarding (ssh -A) from a machine that has it." >&2
