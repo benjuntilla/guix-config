@@ -1,0 +1,52 @@
+diff --git a/dist/index.js b/dist/index.js
+index fa66565..3371814 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2458,7 +2458,7 @@ Terse command-style prompts produce shallow, generic work.
+             const spinnerInterval = setInterval(() => {
+                 spinnerFrame++;
+                 streamUpdate();
+-            }, 80);
++            }, 500);
+             streamUpdate();
+             // ctrl+b or the viewer's `b` wakes this with the run already handed over
+             // (`sendForegroundToBackground`), raced against the run below. The
+diff --git a/dist/ui/agent-widget.js b/dist/ui/agent-widget.js
+index 07279f7..a55537f 100644
+--- a/dist/ui/agent-widget.js
++++ b/dist/ui/agent-widget.js
+@@ -282,7 +282,7 @@ export class AgentWidget {
+     /** Ensure the widget update timer is running. */
+     ensureTimer() {
+         if (!this.widgetInterval) {
+-            this.widgetInterval = setInterval(() => this.update(), 80);
++            this.widgetInterval = setInterval(() => this.update(), 1000);
+         }
+     }
+     /** Check if a finished agent should still be shown in the widget. */
+diff --git a/dist/ui/fleet-list.js b/dist/ui/fleet-list.js
+index 1268745..7048e14 100644
+--- a/dist/ui/fleet-list.js
++++ b/dist/ui/fleet-list.js
+@@ -25,7 +25,7 @@ const FLEET_KEY = "fleet";
+ /** Max agent rows shown at once; extras collapse into a "↓ N more" indicator. */
+ const MAX_AGENT_ROWS = 5;
+ /** Re-render cadence so elapsed/token stats tick while agents run. */
+-const TICK_MS = 200;
++const TICK_MS = 1000;
+ /** How long a finished agent lingers in the list before it drops out. */
+ const FINISHED_LINGER_MS = 4000;
+ /** A roster row's identity across rebuilds. */
+diff --git a/dist/ui/workflow-dialog.js b/dist/ui/workflow-dialog.js
+index fc0e185..cff8a58 100644
+--- a/dist/ui/workflow-dialog.js
++++ b/dist/ui/workflow-dialog.js
+@@ -86,7 +86,7 @@ export const ACTIVITY_COLLAPSED_CALLS = 8;
+  */
+ export const ACTIVITY_RESULT_LINES = 8;
+ /** Spinner cadence. Unlike the card's 1s header tick, this row really animates. */
+-export const WORKFLOW_DIALOG_SPINNER_MS = 80;
++export const WORKFLOW_DIALOG_SPINNER_MS = 500;
+ export const UNICODE_DIALOG_GLYPHS = {
+     tick: UNICODE_GLYPHS.tick,
+     cross: UNICODE_GLYPHS.cross,

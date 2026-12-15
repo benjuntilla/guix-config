@@ -1,0 +1,22 @@
+diff --git a/extensions/compact-tools-clock.ts b/extensions/compact-tools-clock.ts
+index e0f085f..3c143c6 100644
+--- a/extensions/compact-tools-clock.ts
++++ b/extensions/compact-tools-clock.ts
+@@ -4,7 +4,7 @@
+  * keeping their average period with a remainder instead of repainting between
+  * indicator frames. With no indicators it returns to the original 80ms cadence.
+  */
+-export const TICK_MS = 80;
++export const TICK_MS = 500;
+ 
+ type Subscription = { listener: () => void; period: number; elapsed: number };
+ const listeners = new Set<Subscription>();
+@@ -12,7 +12,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
+ let cadence = 0;
+ 
+ function reschedule(): void {
+-	const next = listeners.size ? Math.min(...[...listeners].map(({ period }) => period)) : 0;
++	const next = listeners.size ? Math.max(TICK_MS, Math.min(...[...listeners].map(({ period }) => period))) : 0;
+ 	if (next === cadence) return;
+ 	if (timer) clearInterval(timer);
+ 	timer = undefined;
