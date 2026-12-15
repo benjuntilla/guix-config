@@ -1,6 +1,6 @@
 /**
  * Suggested replies: after each reply, a few likely next messages appear above the input.
- * Press 1-9 in the empty input to take one, Esc to dismiss. Adapted from pi-next-prompt (MIT,
+ * In the empty input, a digit sends that option, Shift+digit puts it in the input to edit, Esc dismisses. Adapted from pi-next-prompt (MIT,
  * Thomas van Dongen): the request replays the conversation exactly as Pi last sent it, on the
  * model that answered and at the session's thinking level, so it reuses the prompt cache.
  * It wraps the current editor instead of replacing it.
@@ -8,7 +8,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, parseKey, truncateToWidth } from "@earendil-works/pi-tui";
 
 const MAX = 3;
 const MAX_LENGTH = 100;
@@ -31,6 +31,17 @@ export function parseSuggestions(text: string): string[] {
 		.slice(0, MAX);
 }
 
+// Shift+digit arrives as the shifted symbol on a US layout, or as shift+N with the kitty protocol
+const SHIFTED = ")!@#$%^&*(";
+export function pickKey(data: string): { index: number; send: boolean } | undefined {
+	if (/^[1-9]$/.test(data)) return { index: Number(data) - 1, send: true };
+	const key = parseKey(data) ?? data;
+	const shifted = SHIFTED.indexOf(key);
+	if (shifted >= 1) return { index: shifted - 1, send: false };
+	const match = /^shift\+([1-9])$/.exec(key);
+	return match ? { index: Number(match[1]) - 1, send: false } : undefined;
+}
+
 export default function (pi: ExtensionAPI) {
 	let suggestions: string[] = [];
 	let lastRequest: AgentMessage[] = [];
@@ -45,7 +56,9 @@ export default function (pi: ExtensionAPI) {
 				? (_tui: unknown, theme: any) => ({
 						invalidate() {},
 						render: (width: number) =>
-							items.map((s, i) => truncateToWidth(theme.fg("dim", ` ${i + 1}. ${s}`), width, "…")),
+							[...items.map((s, i) => ` ${i + 1}. ${s}`), " 1-9 send · shift+1-9 edit · esc dismiss"].map((line) =>
+								truncateToWidth(theme.fg("dim", line), width, "…"),
+							),
 					})
 				: undefined,
 			{ placement: "aboveEditor" },
@@ -108,10 +121,14 @@ export default function (pi: ExtensionAPI) {
 			const handleInput = editor.handleInput.bind(editor);
 			editor.handleInput = (data: string) => {
 				if (suggestions.length && editor.getText() === "") {
-					const pick = /^[1-9]$/.test(data) ? suggestions[Number(data) - 1] : undefined;
+					const key = pickKey(data);
+					const pick = key && suggestions[key.index];
 					if (pick) {
+						show([]);
 						editor.setText(pick);
-						return show([]);
+						// Submit through the editor's own Enter, so Pi handles it exactly like a typed message
+						if (key.send) handleInput("\r");
+						return;
 					}
 					if (matchesKey(data, Key.escape)) return show([]);
 				}

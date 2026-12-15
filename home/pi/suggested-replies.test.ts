@@ -1,13 +1,20 @@
 // NODE_PATH=<pi global node_modules> bun run home/pi/suggested-replies.test.ts
 import assert from "node:assert/strict";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
-import extension, { parseSuggestions } from "../dotfiles/.pi/agent/extensions/suggested-replies";
+import extension, { parseSuggestions, pickKey } from "../dotfiles/.pi/agent/extensions/suggested-replies";
 
 assert.deepEqual(parseSuggestions('Sure: ["Run the tests", "run the tests", "Commit it", "Ship", "Extra"]'),
 	["Run the tests", "Commit it", "Ship"], "dedupe, cap at three");
 assert.deepEqual(parseSuggestions("[]"), []);
 assert.deepEqual(parseSuggestions("no json"), []);
 assert.deepEqual(parseSuggestions(`["${"x".repeat(101)}", "two\\nlines", "NONE", "ok"]`), ["ok"]);
+
+assert.deepEqual(pickKey("2"), { index: 1, send: true });
+assert.deepEqual(pickKey("@"), { index: 1, send: false }, "shift+2 on a US layout");
+assert.deepEqual(pickKey("\x1b[50;2u"), { index: 1, send: false }, "shift+2 with the kitty protocol");
+assert.deepEqual(pickKey("\x1b[50:64;2u"), { index: 1, send: false }, "kitty shift+2 reporting the shifted key");
+assert.equal(pickKey("0"), undefined);
+assert.equal(pickKey("a"), undefined);
 
 const handlers = new Map<string, Function>();
 const widgets: { content: any; options: any }[] = [];
@@ -27,7 +34,8 @@ let editorFactory: Function | undefined;
 const inner: any = {
 	wrapped: true, keys: [] as string[],
 	getText: () => editorText, setText: (t: string) => { editorText = t; },
-	handleInput(d: string) { this.keys.push(d); if (d.length === 1 && d >= " ") editorText += d; },
+	sent: [] as string[],
+	handleInput(d: string) { this.keys.push(d); if (d === "\r") { this.sent.push(editorText); editorText = ""; } else if (d.length === 1 && d >= " ") editorText += d; },
 };
 const previousFactory = () => inner;
 const ctx: any = {
@@ -66,12 +74,20 @@ assert.match(JSON.stringify(sent.at(-1)), /Suggestion mode/);
 const shown = widgets.at(-1)!;
 assert.equal(shown.options.placement, "aboveEditor");
 const lines = shown.content({}, { fg: (_c: string, s: string) => s }).render(80);
-assert.deepEqual(lines, [" 1. Run the tests", " 2. Commit it", " 3. Explain the change"]);
+assert.deepEqual(lines, [" 1. Run the tests", " 2. Commit it", " 3. Explain the change", " 1-9 send · shift+1-9 edit · esc dismiss"]);
 
 editor.handleInput("2");
-assert.equal(editorText, "Commit it", "a digit in the empty input takes that option");
+assert.deepEqual(inner.sent, ["Commit it"], "a digit sends that option");
+assert.deepEqual(inner.keys, ["\r"], "through the editor's own Enter; the digit itself never reaches it");
 assert.equal(widgets.at(-1)!.content, undefined, "and the options go away");
-assert.deepEqual(inner.keys, [], "the digit never reaches the editor");
+
+await handlers.get("agent_end")!({ messages: [reply] }, ctx);
+await tick();
+editor.handleInput("#");
+assert.equal(editorText, "Explain the change", "shift+3 puts option 3 in the input to edit");
+assert.equal(inner.sent.length, 1, "without sending it");
+assert.equal(widgets.at(-1)!.content, undefined);
+editorText = "";
 
 editorText = "";
 await handlers.get("agent_end")!({ messages: [reply] }, ctx);
