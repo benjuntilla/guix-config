@@ -1,6 +1,6 @@
 # Isolated background workers
 
-`npm run setup` (`../install.ts`) installs this. It applies `transport.patch` and makes `entry.ts` the package's extension entry.
+Guix Home installs this on every reconfigure (`../install.ts`, from `home/home.scm`). It applies `transport.patch` and makes `entry.ts` the package's extension entry.
 Each background `Agent` or RPC spawn then runs in its own Node process (`worker.ts`), started by `launcher.ts`.
 
 ## Design

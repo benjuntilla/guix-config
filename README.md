@@ -42,10 +42,6 @@ guix hash
 ```sh
 sudo guix system reconfigure ./system/$SYSTEM_NAME.scm; guix home reconfigure ./home/home.scm
 ```
-- Before starting Pi on a new machine, install the patched Tintinweb package with Node, npm, and Git:
-```sh
-cd home/pi/tintinweb && npm run setup
-```
 - Export installed packages on old machine into a manifest with
 ```sh
 guix package --export-manifest > manifest.scm
