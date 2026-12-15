@@ -1,0 +1,191 @@
+diff --git a/src/agent-runner.ts b/src/agent-runner.ts
+index 1bd85a3..3fdce4f 100644
+--- a/src/agent-runner.ts
++++ b/src/agent-runner.ts
+@@ -1033,6 +1033,7 @@ export async function runAgent(
+     isolated ? [] : (agentConfig?.extSelectors ?? []),
+   );
+   const noExtensions = extensions === false;
++  const isolatedProject = process.env.PI_TINTINWEB_WORKER === "1" && agentConfig?.source === "project";
+ 
+   const extensionsSpec = Array.isArray(extensions)
+     ? parseExtensionsSpec(extensions, configCwd)
+@@ -1113,7 +1114,7 @@ export async function runAgent(
+         : undefined,
+     cwd: configCwd,
+     agentDir,
+-    noExtensions,
++    noExtensions: noExtensions || isolatedProject,
+     additionalExtensionPaths,
+     extensionsOverride,
+     noSkills,
+@@ -1124,6 +1125,9 @@ export async function runAgent(
+     appendSystemPromptOverride: () => [],
+   });
+   await runInChildSessionContext(() => loader.reload());
++  if (isolatedProject && loader.getExtensions().errors.length) {
++    throw new Error(loader.getExtensions().errors.map(e => `${e.path}: ${e.error}`).join("; "));
++  }
+ 
+   // Plain entries in `tools:` are expected to be built-in names (extension tools
+   // go through `ext:`), so an unknown name there is unambiguously a typo. Previously
+diff --git a/src/custom-agents.ts b/src/custom-agents.ts
+index 0098928..7bdbc83 100644
+--- a/src/custom-agents.ts
++++ b/src/custom-agents.ts
+@@ -2,8 +2,8 @@
+  * custom-agents.ts — Load user-defined agents from project (.pi/agents/, plus the shared .agents/agents/ workspace) and global ($PI_CODING_AGENT_DIR/agents/, default ~/.pi/agent/agents/) locations, plus any installed pi package that declares them (see package-resources.ts).
+  */
+ 
+-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+-import { basename, join } from "node:path";
++import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
++import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+ import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
+ import { BUILTIN_TOOL_NAMES } from "./agent-types.js";
+ import {
+@@ -47,6 +47,7 @@ export interface LoadCustomAgentsOptions {
+   packageFiles?: string[];
+   /** Explicit `!` exclusion predicate, bypassing discovery. */
+   packageExcluded?: Excluder;
++  includeProject?: boolean;
+ }
+ 
+ /**
+@@ -93,14 +94,62 @@ export function loadCustomAgents(
+   for (const dir of pkgDirs) loadFromDir(dir, agents, "package", strict, excluded); // lowest priority
+   for (const file of pkgFiles) loadOneFile(file, agents, "package", strict);
+   loadFromDir(globalDir, agents, "global", strict);
+-  loadFromDir(workspaceProjectDir, agents, "project", strict); // shared workspace
+-  loadFromDir(projectDir, agents, "project", strict);          // highest priority (overwrites)
++  if (opts.includeProject !== false) {
++    loadFromDir(workspaceProjectDir, agents, "project", strict);
++    loadFromDir(projectDir, agents, "project", strict);
++  }
+ 
+   warnedLastLoad = warnedThisLoad;
+   warnedThisLoad = new Set();
+   return agents;
+ }
+ 
++function projectRoot(cwd: string): string {
++  let root = cwd;
++  while (!existsSync(join(root, ".git")) && dirname(root) !== root) root = dirname(root);
++  return existsSync(join(root, ".git")) ? root : cwd;
++}
++
++/** Only call after the parent authorized project agent discovery for this cwd. */
++export function loadIsolatedProjectAgents(cwd: string): Map<string, AgentConfig> {
++  cwd = realpathSync(cwd);
++  const agents = new Map<string, AgentConfig>();
++  for (const dir of new Set([projectRoot(cwd), cwd])) {
++    const source = join(dir, ".pi", "agents");
++    if (!existsSync(source) || realpathSync(source) !== source) continue;
++    loadFromDir(source, agents, "project", false, path => {
++      try { return realpathSync(path) !== path || !withinSizeLimit(path); } catch { return true; }
++    });
++  }
++  return agents;
++}
++
++/** Normalize only the selected agent. No package specs, wildcard or inherited extensions. */
++export function isolatedProjectAgent(config: AgentConfig): AgentConfig {
++  const path = config.sourcePath!;
++  const { frontmatter: fm } = parseAgentFrontmatter(readFileSync(path, "utf8"));
++  const legacy = fm.subagentOnlyExtensions !== undefined;
++  const declared = legacy ? fm.subagentOnlyExtensions : config.extensions;
++  if (legacy && !Array.isArray(declared)) throw Error("subagentOnlyExtensions must list local files");
++  const base = dirname(dirname(dirname(path)));
++  const root = projectRoot(base);
++  const extensions = Array.isArray(declared) ? [...new Set(declared.map(file => {
++    if (typeof file !== "string" || !/\.(?:[cm]?ts|[cm]?js)$/.test(file)) throw Error("Isolated extensions must be local JS or TS files");
++    const absolute = realpathSync(resolve(legacy ? dirname(path) : base, file));
++    const rel = relative(root, absolute);
++    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel) || !statSync(absolute).isFile()) {
++      throw Error("Isolated extension must be a file inside the project");
++    }
++    return absolute;
++  }))] : [];
++  const names = new Set(extensions.map(file => basename(file, extname(file))));
++  const tools = config.builtinToolNames ?? [];
++  return { ...config, extensions, skills: false, mcpToolPatterns: undefined, allowedSubagents: undefined,
++    builtinToolNames: tools.filter(name => !names.has(name)),
++    extSelectors: [...(config.extSelectors ?? []), ...tools.filter(name => names.has(name)).map(name => `ext:${name}/${name}`)],
++  };
++}
++
+ /** Load agent configs from a directory into the map, skipping any `excluded` path. */
+ function loadFromDir(
+   dir: string,
+diff --git a/src/index.ts b/src/index.ts
+index 466cb70..d8ac4a8 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -26,7 +26,7 @@ import { getCacheRetention, setCacheRetention } from "./cache-retention.js";
+ import { inChildSessionContext } from "./child-context.js";
+ import { CompletionOutbox, NOTIFICATION_HOLD_MS } from "./completion-outbox.js";
+ import { type RpcHandle, registerRpcHandlers } from "./cross-extension-rpc.js";
+-import { loadCustomAgents } from "./custom-agents.js";
++import { loadCustomAgents, loadIsolatedProjectAgents } from "./custom-agents.js";
+ import { GroupJoinManager } from "./group-join.js";
+ import { isolationParam, resolveAgentInvocationConfig, resolveJoinMode } from "./invocation-config.js";
+ import { describeMention, handleBase, isReservedHandle, parseMention, resolveHandleToType, stripAgentPrefix } from "./mention.js";
+@@ -299,7 +299,7 @@ export const WORKFLOW_FILE_FLAG = "subagents-workflow-file";
+ export { FOREIGN_WORKFLOW_TOOL_NAMES, WORKFLOW_ENTRY_TYPE, type WorkflowEntryData, workflowEntryData };
+ 
+ export default function (pi: ExtensionAPI, transport?: (manager: AgentManager, refresh: () => void) => void,
+-  observeWorker?: (session: any) => void) {
++  observeWorker?: (session: any) => void, workerAgents?: ReturnType<typeof loadCustomAgents>) {
+   // Child AgentSessions load normal extensions. Re-entering this extension there
+   // would create another manager and leak handlers. Nested orchestration is
+   // injected as scoped custom tools by the existing manager instead.
+@@ -404,8 +404,13 @@ export default function (pi: ExtensionAPI, transport?: (manager: AgentManager, r
+   seedProjectTrust(process.cwd());
+ 
+   /** Reload agents from package/global/project agent dirs and merge with defaults (called on init and each Agent invocation). */
++  let trustedAgentCwd: string | undefined;
+   const reloadCustomAgents = (strict = false) => {
++    if (workerAgents) return registerAgents(workerAgents);
+     const userAgents = loadCustomAgents(process.cwd(), strict);
++    if (transport && trustedAgentCwd) {
++      for (const [name, config] of loadIsolatedProjectAgents(trustedAgentCwd)) userAgents.set(name, config);
++    }
+     registerAgents(userAgents);
+   };
+ 
+@@ -947,7 +952,10 @@ export default function (pi: ExtensionAPI, transport?: (manager: AgentManager, r
+     // Pi resolves project trust before the first session starts, so this is the
+     // earliest honest answer. The activation-time load defaulted to untrusted,
+     // so a trusted project's `packages[]` only becomes visible now.
+-    setProjectTrusted(ctx.isProjectTrusted?.() === true);
++    const projectTrusted = ctx.isProjectTrusted?.() === true;
++    setProjectTrusted(projectTrusted);
++    trustedAgentCwd = projectTrusted ? ctx.cwd : undefined;
++    if (transport) reloadCustomAgents();
+     // Unconditional, and not folded into the call above: `/reload` and a new or
+     // resumed session all land here, and any of them may follow a `pi install`
+     // that added a package the cached root list predates.
+@@ -2249,6 +2257,9 @@ Terse command-style prompts produce shallow, generic work.
+       const thinking = reopenOptions ? undefined : resolvedConfig.thinking;
+       const inheritContext = resolvedConfig.inheritContext;
+       const runInBackground = resolvedConfig.runInBackground;
++      if (transport && runInBackground && !params.resume && dispatch.ok && dispatch.fellBackFrom !== undefined) {
++        return textResult(`Unsupported isolated role: ${rawType}`);
++      }
+       const isolated = resolvedConfig.isolated;
+       const isolation = resolvedConfig.isolation;
+       // Whether this spawn writes its .output transcript. Per-agent
+diff --git a/src/settings.ts b/src/settings.ts
+index 23241f2..feb97ef 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -669,7 +669,8 @@ export function settingsFilePath(scope: SettingsScope, cwd: string = process.cwd
+ 
+ /** Load merged settings: global provides defaults, project overrides. */
+ export function loadSettings(cwd: string = process.cwd()): SubagentsSettings {
+-  return { ...readSettingsFile(globalPath()), ...readSettingsFile(projectPath(cwd)) };
++  const global = readSettingsFile(globalPath());
++  return process.env.PI_TINTINWEB_WORKER === "1" ? global : { ...global, ...readSettingsFile(projectPath(cwd)) };
+ }
+ 
+ /**

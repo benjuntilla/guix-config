@@ -8,7 +8,7 @@ export async function runBackgroundAgent(session, port, prompt, params = {}) {
   const result = await agent.execute('isolated-start', {
     prompt, subagent_type: params.subagent_type ?? 'Explore', description: params.description ?? 'isolated Explore',
     max_turns: params.max_turns, model: params.model, thinking: params.thinking,
-    disallowedTools: params.disallowedTools, isolated: params.isolated ?? true, run_in_background: true,
+    disallowedTools: params.disallowedTools, isolated: params.isolated, run_in_background: true,
   }, undefined, undefined, runner.createContext());
   const record = manager.getRecord(result.details?.agentId);
   if (!record) {

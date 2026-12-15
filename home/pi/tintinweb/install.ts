@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const base = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi/agent'), 'local');
 const target = join(base, 'tintinweb-0.27.0');
 const stampFile = join(target, '.inputs');
-const patches = ['parent-bg', 'worker-policy', 'stability', 'viewer-controls', 'viewer-index', 'isolation/transport'];
+const patches = ['parent-bg', 'worker-policy', 'stability', 'viewer-controls', 'viewer-index', 'isolation/transport', 'isolation/project-agents'];
 const inputs = ['package.json', 'package-lock.json', 'isolation/entry.ts', ...patches.map((p) => `${p}.patch`)];
 const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'] });
 

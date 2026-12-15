@@ -19,7 +19,8 @@ if (process.argv[4] !== '--no-mcp') {
     execFileSync(process.execPath, [fileURLToPath(import.meta.url), resolve(process.argv[2]),
       resolve(process.argv[3], 'node_modules/@tintinweb/pi-subagents'), '--no-mcp'], {
       cwd: root, stdio: 'inherit', timeout: 170000,
-      env: { HOME: root, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(root, 'profile'), PI_SKIP_VERSION_CHECK: '1' },
+      env: { HOME: root, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(root, 'profile'), PI_SKIP_VERSION_CHECK: '1',
+        ...(process.env.TINTINWEB_STUDIO_REPO && { TINTINWEB_STUDIO_REPO: process.env.TINTINWEB_STUDIO_REPO }) },
     });
   } finally { rmSync(root, { recursive: true, force: true }); }
 } else {
@@ -30,11 +31,15 @@ if (process.argv[4] !== '--no-mcp') {
     const content = body.messages.filter(m => m.role === 'user').at(-1)?.content;
     return typeof content === 'string' ? content : (content ?? []).map(p => p.text ?? '').join('\n');
   };
-  function reply(res, model, text) {
+  function reply(res, model, text, statusCall = false) {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const chunk = o => res.write(`data: ${JSON.stringify({ id: 'lab', object: 'chat.completion.chunk', created: 1, model, ...o })}\n\n`);
-    chunk({ choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] });
-    chunk({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+    const delta = statusCall
+      ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_status', type: 'function',
+        function: { name: 'studio', arguments: '{"action":"status"}' } }] }
+      : { role: 'assistant', content: text };
+    chunk({ choices: [{ index: 0, delta, finish_reason: null }] });
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason: statusCall ? 'tool_calls' : 'stop' }] });
     chunk({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
     res.end('data: [DONE]\n\n');
   }
@@ -45,8 +50,12 @@ if (process.argv[4] !== '--no-mcp') {
       const body = JSON.parse(raw);
       const text = lastUser(body);
       const tag = text.match(/\b(HOLD-[a-z]+)\b/)?.[1];
-      requests.push({ model: body.model, tools: (body.tools ?? []).map(t => t.function?.name).sort(), text, auth: req.headers.authorization });
-      const answer = () => reply(res, body.model, `echo: ${text.slice(-120)}`);
+      requests.push({ model: body.model, tools: (body.tools ?? []).map(t => t.function?.name).sort(), text, auth: req.headers.authorization,
+        effort: body.reasoning_effort });
+      const status = text.includes('studio-status-probe');
+      const result = body.messages.findLast(m => m.role === 'tool');
+      const output = result && (typeof result.content === 'string' ? result.content : result.content.map(b => b.text).join(''));
+      const answer = () => reply(res, body.model, status && result ? output : `echo: ${text.slice(-120)}`, status && !result);
       if (tag) held.set(tag, answer); else answer();
     });
   });
@@ -55,6 +64,9 @@ if (process.argv[4] !== '--no-mcp') {
   const models = { providers: Object.fromEntries(['a', 'b'].map(id => [`lab-${id}`, {
     baseUrl: base, api: 'openai-completions', apiKey: `lab-key-${id}`,
     models: [{ id, reasoning: false, input: ['text'], contextWindow: 32000, maxTokens: 1000 }] }])) };
+  const studioRepo = process.env.TINTINWEB_STUDIO_REPO;
+  if (studioRepo) models.providers.anthropic = { ...models.providers['lab-b'],
+    models: [{ ...models.providers['lab-b'].models[0], id: 'claude-opus-5-5', reasoning: true }] };
   const save = (dir, name, value) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), JSON.stringify(value)); };
   const profile = process.env.PI_CODING_AGENT_DIR;
   save(profile, 'models.json', models);
@@ -75,7 +87,9 @@ if (process.argv[4] !== '--no-mcp') {
 export default pi => pi.on('session_start', () => appendFileSync(${JSON.stringify(join(root, 'marker'))}, process.pid + '\\n'));`);
   save(profile, 'settings.json', { packages: [dirname(dirname(pkg)) + '/@tintinweb/pi-subagents'],
     extensions: [providerExt, markerExt],
-    subagents: { defaultModel: 'multipass/auto', defaultThinking: 'off', modelScope: { enforce: true, allow: ['multipass/*'] } } });
+    subagents: { defaultModel: 'multipass/auto', defaultThinking: 'off', modelScope: { enforce: true,
+      // The real profile also allows anthropic/*, which the Brainrot smoke needs.
+      allow: ['multipass/*', ...(studioRepo ? ['anthropic/*'] : [])] } } });
   save(profile, 'multipass-router.json', { chain: [{ provider: 'lab-a', model: 'a' }, { provider: 'lab-ext', model: 'c' }, { provider: 'lab-b', model: 'b' }],
     exclude: [], excludeOrchestratorProvider: true, log: false, quota: { enabled: false } });
   const entry = join(root, 'host.ts');
@@ -86,7 +100,18 @@ export default pi => isolatedHost(pi, tintinweb, { pkg: ${JSON.stringify(pkg)}, 
 
   const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, ModelRuntime } =
     await import(join(piDir, 'dist/index.js'));
-  const settingsManager = SettingsManager.inMemory();
+  const settingsManager = SettingsManager.inMemory({}, { projectTrusted: true });
+  const project = join(root, '.pi/agents');
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, 'studio-worker.md'), `---\nname: studio-worker\ntools: read, studio\nsubagentOnlyExtensions:\n  - ../../studio.ts\n---\nStatus only.\n`);
+  const studio = join(root, 'studio.ts');
+  writeFileSync(studio, `export default pi => {
+    pi.registerTool({name:'studio', label:'Studio', description:'fixture status',
+      parameters:{type:'object',properties:{action:{type:'string'}}},
+      execute:async (_id,p) => ({content:[{type:'text',text:p.action !== 'status' ? 'refused'
+        : process.env.LAB_PARENT_TOKEN || process.env.SWARM !== 'lab-swarm' ? 'wrong environment' : 'no turn is open'}]})});
+    pi.registerTool({ name:'must_not_leak', label:'deny', description:'deny', parameters:{type:'object',properties:{}}, execute(){} });
+  };`);
   const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: profile, settingsManager,
     noContextFiles: true, noSkills: true, additionalExtensionPaths: [entry] });
   await resourceLoader.reload();
@@ -136,6 +161,28 @@ export default pi => isolatedHost(pi, tintinweb, { pkg: ${JSON.stringify(pkg)}, 
     const explore = await done(await start('echo explore-check'));
     assert.ok(forTag('explore-check')[0].tools.includes('bash'));
     assert.match(explore.result, /explore-check/);
+
+    // The studio extension sees the variables it needs, never the parent's others.
+    Object.assign(process.env, { LAB_PARENT_TOKEN: 'parent-secret', SWARM: 'lab-swarm' });
+    const worker = await done(await start('studio-status-probe', 'studio-worker'));
+    delete process.env.LAB_PARENT_TOKEN; delete process.env.SWARM;
+    assert.equal(worker.status, 'completed', worker.result);
+    assert.equal(worker.result, 'no turn is open');
+    assert.deepEqual(forTag('studio-status-probe')[0].tools, ['read', 'studio']);
+    const unknown = await tool('Agent', { prompt: 'unknown-role-check', description: 'unknown', subagent_type: 'definitely-unknown', run_in_background: true });
+    assert.ok(!unknown.details?.agentId);
+    assert.match(unknown.content[0].text, /unknown agent type|unsupported isolated role/i);
+    // A direct transport request cannot skip role validation in the worker either.
+    const rejected = await done(globalThis.lab.api.start('unknown-role-check', {
+      cwd: root, subagent_type: 'definitely-unknown', projectTrusted: true }));
+    assert.equal(rejected.status, 'error');
+    assert.match(rejected.result, /Unsupported isolated role/);
+    settingsManager.setProjectTrusted(false);
+    const untrusted = await done(await start('untrusted-role-check', 'studio-worker'));
+    settingsManager.setProjectTrusted(true);
+    assert.equal(untrusted.status, 'error');
+    assert.match(untrusted.result, /Unsupported isolated role/);
+    assert.equal(forTag('unknown-role-check').length + forTag('untrusted-role-check').length, 0);
 
     // Model restriction is enforced inside the worker, not trusted from the parent.
     const denied = await done(await start('echo forbidden-model', 'Explore', { model: 'lab-a/a' }));
@@ -209,11 +256,40 @@ export default pi => isolatedHost(pi, tintinweb, { pkg: ${JSON.stringify(pkg)}, 
     const notes = session.sessionManager.getEntries().filter(e => e.type === 'custom_message' && e.customType === 'isolated-worker-notification');
     const ids = notes.map(e => e.details.id);
     assert.equal(new Set(ids).size, ids.length, 'one completion notification per worker');
-    assert.equal(ids.length, 8);
+    assert.equal(ids.length, 11);
     assert.ok(existsSync(join(profile, 'worker-sessions')), 'worker child sessions kept out of /resume');
     assert.ok(!existsSync(join(profile, 'sessions')), 'nothing written to the interactive sessions directory');
     assert.deepEqual(errors, []);
-    console.log(`worker.ts via launcher: ${requests.length} loopback requests; shared profile, provider extensions, roles, tools, model policy, lead exclusion, reload, steer ack, cancel, crash and parent exit passed`);
+    console.log(`worker.ts via launcher: ${requests.length} loopback requests; studio-worker accepted, unknown and untrusted roles refused; role tools, model policy, reload, steering, cancel, crash and parent exit passed`);
+    if (studioRepo) {
+      const cwd = join(studioRepo, 'swarm/lead-pi');
+      process.chdir(cwd);
+      const loader = new DefaultResourceLoader({ cwd, agentDir: profile, settingsManager, noContextFiles: true,
+        noSkills: true, noExtensions: true, additionalExtensionPaths: [entry] });
+      await loader.reload();
+      assert.deepEqual(loader.getExtensions().errors, []);
+      const { session: smoke } = await createAgentSession({ cwd, agentDir: profile, resourceLoader: loader,
+        modelRuntime, model: lead, settingsManager, sessionManager: SessionManager.inMemory(cwd) });
+      try {
+        await smoke.bindExtensions({ onError: e => assert.fail(e.error) });
+        const runner = smoke.extensionRunner;
+        const result = await runner.getToolDefinition('Agent').execute(randomUUID(), { prompt: 'studio-status-probe real',
+          description: 'status only; never touch Box 1', subagent_type: 'studio-worker', run_in_background: true },
+          undefined, undefined, runner.createContext());
+        assert.ok(result.details?.agentId, JSON.stringify(result.content));
+        const pid = globalThis.lab.api.inspect(result.details.agentId).pid;
+        assert.ok(pid && pid !== process.pid);
+        const record = await done(result.details.agentId);
+        assert.equal(record.status, 'completed', record.result);
+        assert.equal(record.toolUses, 1);
+        assert.equal(record.result, 'no turn is open');
+        const [request] = forTag('studio-status-probe real');
+        assert.equal(request.model, 'claude-opus-5-5');
+        assert.equal(request.effort, 'high', 'Sentry policy: anthropic/claude-opus-5-5 at high thinking');
+        assert.deepEqual(request.tools, ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'studio', 'write']);
+        console.log(`Real Brainrot studio-worker: isolated pid ${pid}, model ${request.model} (${request.effort}), tools ${request.tools.join(', ')}; studio status: ${record.result} (scripted loopback)`);
+      } finally { smoke.dispose(); }
+    }
   } finally {
     for (const answer of held.values()) try { answer(); } catch {}
     session.dispose();

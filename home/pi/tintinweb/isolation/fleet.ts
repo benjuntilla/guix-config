@@ -58,7 +58,8 @@ export function installTransport(pi, manager, refresh, launch, options = {}) {
     if (name && (taken || !/^[a-z0-9_-]+$/.test(name))) throw new Error('Duplicate or invalid worker name');
     const id = connection.start(prompt, { subagent_type: type, description: opts.description ?? type,
       name, model, thinking: opts.thinkingLevel, max_turns: opts.maxTurns, isolated: opts.isolated,
-      lead: ctx.model && `${ctx.model.provider}/${ctx.model.id}`, cwd: ctx.cwd });
+      lead: ctx.model && `${ctx.model.provider}/${ctx.model.id}`, cwd: ctx.cwd,
+      projectTrusted: ctx.isProjectTrusted?.() === true });
     if (opts.signal) {
       const api = connection;
       const stop = () => { if (connection === api) api.stop(id); };

@@ -31,7 +31,17 @@ runs in the parent's working directory at spawn time. Process separation is not 
   confirms delivery. Rejection, a pipe error, disconnect, termination or a 15 s timeout fails it. A steer sent
   before the worker is ready waits and is sent at readiness.
 - The worker enforces the model policy (`worker-policy.patch`) itself. The parent sends its lead model, which
-  the router excludes. An unknown role follows Tintinweb's `fallbackSubagent` setting, as in-process.
+  the router excludes.
+- Roles: the built-in roles (`Explore`, `Plan`, `general-purpose`) and the profile's `reader` and `writer`,
+  plus named agents from a trusted project's `.pi/agents/` (`project-agents.patch`). The parent sends its
+  trust decision for the cwd; the worker reads agent files only from `<cwd>/.pi/agents/` and the git root's
+  `.pi/agents/`, refusing symlinks. A project agent gets its own `tools:` list and loads only its declared
+  local extension files (`extensions:` or `subagentOnlyExtensions:`, inside the project), not the profile's
+  extensions, packages or MCP. The worker ignores project `subagents.json`. An unknown role, or a project agent
+  from an untrusted cwd, is refused with `Unsupported isolated role`; there is no `fallbackSubagent`.
+- The launcher's environment is a fixed allowlist (`HOME`, `PATH`, the profile and worker paths). A named
+  project agent may add only the variables listed for it in `launcher.ts`: `studio-worker` gets
+  `SSH_AUTH_SOCK`, `SWARM` and `TURN_MAX` for Brainrot's `tools/pi/studio.ts`.
 
 ### Unsupported work
 
@@ -44,6 +54,7 @@ in-process. Remote transcripts carry user and assistant text only.
 ## Checks
 
 `npm test` (`../check-all.test.ts`) runs `install.ts` into a temporary profile, then runs every check against that copy. Run one with `node --test --test-name-pattern=<name> check-all.test.ts`. The model checks need Java and `tla2tools.jar` in `~/.local/share/tla` (or `JAVA`, `TLC_JAR` and `EVERYSTATE`) and are skipped without them.
+With `TINTINWEB_STUDIO_REPO=~/src/brainrot`, `worker.test.ts` also starts Brainrot's real `studio-worker` from `swarm/lead-pi` in a worker process, against the scripted model, and checks that `studio status` answers `no turn is open`. It never opens a Studio turn or contacts the box.
 
 | Check | What it exercises |
 |---|---|
@@ -52,7 +63,7 @@ in-process. Remote transcripts carry user and assistant text only.
 | `reload-guard.test.ts` | The patched guard against the staged RPC list. The unpatched guard is the negative control. |
 | `entry.test.ts` | The installed package loads through the generated entry, with its tools and skills. |
 | `host.test.ts` | SDK reloads with real Tintinweb `Agent`: tool and RPC steering, stop, concurrency, notification, name reuse, `/agents-clear`, result lookup after eviction and reload, an uncertain real-SDK journal write, and session switch. Uses a scripted model. |
-| `worker.test.ts` | The production `launcher.ts` and `worker.ts` against a loopback OpenAI-compatible server. Parent and worker share one profile. Covers role tool lists, model refusal, lead exclusion and its control, reload, steering acknowledgement, cancellation, crash and parent death. |
+| `worker.test.ts` | The production `launcher.ts` and `worker.ts` against a loopback OpenAI-compatible server. Parent and worker share one profile. Covers role tool lists, a project `studio-worker` with its extension and environment, refusal of an unknown role and of an untrusted project's agent, model refusal, lead exclusion and its control, reload, steering acknowledgement, cancellation, crash and parent death. |
 | `../viewer-pty.test.py` | Two isolated workers in a real Pi terminal (regular and fullscreen). Covers reload, FleetView, `/agents`, steering, history and stop. |
 | `check.ts` | Randomized properties, TLC 2.19 and Everystate on `Handoff.tla`, five broken models, and trace conformance. |
 

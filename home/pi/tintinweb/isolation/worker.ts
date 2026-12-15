@@ -1,5 +1,5 @@
-// One job per process. The launcher supplies only a dedicated worker profile,
-// not the interactive profile, environment, provider tokens or parent session.
+// One job per process. The launcher supplies a profile path and a narrow
+// environment, not the parent's in-memory credentials or session.
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
@@ -27,7 +27,7 @@ function refuse(reason) {
 const policy = settingsManager.getGlobalSettings().subagents;
 if (!policy?.modelScope?.enforce || !policy.defaultModel) await refuse('Worker profile must define a model policy');
 const type = params.subagent_type;
-if (!['Explore','Plan','general-purpose','reader','writer'].includes(type)) await refuse('Unsupported isolated role');
+const builtinRole = ['Explore','Plan','general-purpose','reader','writer'].includes(type);
 let unsubscribe, turns = 0;
 globalThis.observeWorker = child => {
   unsubscribe = child.subscribe(event => {
@@ -43,6 +43,11 @@ globalThis.observeWorker = child => {
 };
 let session;
 try {
+  if (!builtinRole && params.projectTrusted !== true) await refuse('Unsupported isolated role');
+  globalThis.isolatedWorkerRole = { type, builtinRole, projectTrusted: params.projectTrusted === true };
+  // Existing roles keep their original default; a custom agent can opt in to tools.
+  params.isolated ??= builtinRole;
+
   // Load the profile's extensions, but keep only those that register a provider
   // or virtual model (e.g. gemini-app, cursor-acp, copilot-auto, anthropic-auth).
   // Factories run once either way, as they do for in-process children.
