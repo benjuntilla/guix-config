@@ -1,8 +1,8 @@
 // Every off-profile acceptance check for GOAL.md, against what install.ts installs.
 //   npm test                                    (in home/pi/tintinweb)
 //   node --test --test-name-pattern=worker check-all.test.ts
-// Needs Node, Bun, Git, Python and a Pi install. The model checks run when JAVA,
-// TLC_JAR and EVERYSTATE are set. Never touches ~/.pi.
+// Needs Node, Bun, Git, Python and a Pi install. The model check needs Java and tla2tools.jar
+// in ~/.local/share/tla, or JAVA, TLC_JAR and EVERYSTATE; it is skipped without them. Never touches ~/.pi.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -16,7 +16,12 @@ const pi = process.env.PI_DIR ?? join(homedir(), '.bun/install/global/node_modul
 const oldBg = join(homedir(), '.pi/agent/npm/node_modules/pi-background-tasks/dist/extensions/background-tasks.js');
 const bg = process.env.PI_BG_EXTENSION ?? (existsSync(oldBg) ? oldBg : '');
 const globals = dirname(dirname(pi));
-const { JAVA, TLC_JAR, EVERYSTATE } = process.env;
+// Model checkers: env overrides, else ~/.local/share/tla (Java + tla2tools.jar) and Everystate from npm
+const tla = join(homedir(), '.local/share/tla');
+const found = (env: string | undefined, path: string) => env ?? (existsSync(path) ? path : undefined);
+const JAVA = found(process.env.JAVA, join(tla, 'jre/bin/java'));
+const TLC_JAR = found(process.env.TLC_JAR, join(tla, 'tla2tools.jar'));
+const EVERYSTATE = found(process.env.EVERYSTATE, join(homedir(), 'src/propengine/node_modules/everystate/native/linux-x64/everystate'));
 let tmp, lab, pkg;
 
 // Run one check; show its last line on success and its full output on failure.
@@ -51,5 +56,5 @@ test('FleetView and /agents in a real terminal', t =>
   run(t, 'python3', [join(here, 'viewer-pty.test.py')], { TINTINWEB_MODULES: join(lab, 'node_modules') }));
 test('isolated workers in a real terminal', t =>
   run(t, 'python3', [join(here, 'viewer-pty.test.py')], { TINTINWEB_PACKAGE: pkg }));
-test('TLC, Everystate and trace conformance', { skip: !(JAVA && TLC_JAR && EVERYSTATE) && 'set JAVA, TLC_JAR and EVERYSTATE' },
-  t => run(t, 'node', [join(here, 'isolation/check.ts')]));
+test('TLC, Everystate and trace conformance', { skip: !(JAVA && TLC_JAR && EVERYSTATE) && 'install ~/.local/share/tla or set JAVA, TLC_JAR and EVERYSTATE' },
+  t => run(t, 'node', [join(here, 'isolation/check.ts')], { JAVA, TLC_JAR, EVERYSTATE } as Record<string, string>));

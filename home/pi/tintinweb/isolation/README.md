@@ -43,7 +43,7 @@ in-process. Remote transcripts carry user and assistant text only.
 
 ## Checks
 
-`npm test` (`../check-all.test.ts`) runs `install.ts` into a temporary profile, then runs every check against that copy. Run one with `node --test --test-name-pattern=<name> check-all.test.ts`. The model checks run when `JAVA`, `TLC_JAR` and `EVERYSTATE` are set.
+`npm test` (`../check-all.test.ts`) runs `install.ts` into a temporary profile, then runs every check against that copy. Run one with `node --test --test-name-pattern=<name> check-all.test.ts`. The model checks need Java and `tla2tools.jar` in `~/.local/share/tla` (or `JAVA`, `TLC_JAR` and `EVERYSTATE`) and are skipped without them.
 
 | Check | What it exercises |
 |---|---|

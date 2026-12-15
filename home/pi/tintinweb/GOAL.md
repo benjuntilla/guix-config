@@ -13,7 +13,7 @@ For each change, retain runnable checks and record limitations. Run `subagent-co
 
 ## Evidence
 
-Run `JAVA=… TLC_JAR=… EVERYSTATE=… npm test` here. It runs `install.ts` into a temporary profile: Tintinweb 0.27.0 from `package-lock.json` with `parent-bg`, `worker-policy`, `stability`, `viewer-controls`, `viewer-index` and `isolation/transport` applied, and `isolation/entry.ts` as the extension entry. Every check below then runs against that copy.
+Run `npm test` here. It runs `install.ts` into a temporary profile: Tintinweb 0.27.0 from `package-lock.json` with `parent-bg`, `worker-policy`, `stability`, `viewer-controls`, `viewer-index` and `isolation/transport` applied, and `isolation/entry.ts` as the extension entry. Every check below then runs against that copy.
 
 | Gap | Fix | Checks (negative control) |
 |---|---|---|
