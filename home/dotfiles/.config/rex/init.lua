@@ -71,6 +71,11 @@ rex.set("resume.trust.htop", {
   detect  = true,
 })
 
+rex.set("resume.trust.btm", {
+  command = { "btm" },
+  detect  = true,
+})
+
 rex.set("resume.trust.tail", {
   command = { "tail", rex.match.any },
   flags   = { ["-f"] = "keep", ["-F"] = "keep", ["-n"] = { "keep", values = 1 } },
@@ -78,6 +83,11 @@ rex.set("resume.trust.tail", {
 })
 
 rex.set("resume.trust.nvim", {
-  command = { "nvim", rex.match.under("~/src") },
+  command = { "nvim", rex.match.under("~") },
+  detect  = true,
+})
+
+rex.set("resume.trust.hx", {
+  command = { "hx", rex.match.under("~") },
   detect  = true,
 })
