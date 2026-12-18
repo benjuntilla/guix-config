@@ -126,7 +126,12 @@ export async function judge(
         signal: AbortSignal.timeout(Number(process.env.DISCORD_FILTER_TIMEOUT_MS ?? 8000)),
       })
       if (!res.ok) {
-        verdict = fail(`HTTP ${res.status}`)
+        let detail = ''
+        try {
+          const err = (await res.json()) as { error?: { message?: string } }
+          if (err.error?.message) detail = `: ${err.error.message.split('\n')[0]}`
+        } catch {}
+        verdict = fail(`HTTP ${res.status}${detail}`)
       } else {
         const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
         verdict = parseVerdict(body.choices?.[0]?.message?.content ?? '') ?? fail('unreadable answer')
@@ -158,6 +163,8 @@ if (import.meta.main) {
   eq((await judge(msg, answer('{"deliver":true,"why":"bug"}'))).deliver, true, 'model says deliver')
   eq((await judge(msg, answer('{"deliver":false,"why":"banter"}'))).deliver, false, 'model says drop')
   eq((await judge(msg, answer('', 500))).deliver, true, 'HTTP error fails open')
+  const errResp = (async () => new Response(JSON.stringify({ error: { message: 'workspace restricted to BYOK\nsecond line' } }), { status: 404 })) as unknown as typeof fetch
+  eq((await judge(msg, errResp)), { deliver: true, why: 'filter unavailable: HTTP 404: workspace restricted to BYOK' }, 'HTTP error surfaces first line of error message')
   eq((await judge(msg, answer('gibberish'))).deliver, true, 'unreadable answer fails open')
   process.env.DISCORD_FILTER_FAIL = 'drop'
   eq((await judge(msg, answer('', 500))).deliver, false, 'HTTP error fails closed when asked')
