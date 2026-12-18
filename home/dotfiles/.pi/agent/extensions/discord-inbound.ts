@@ -70,6 +70,10 @@ export function answered(ev: InboxEvent, handled: Handled[]): boolean {
   );
 }
 
+/** Fail-open events (kind="judged" when the filter could not run) are delivered live once, never replayed on reload. */
+const isFailOpen = (ev: InboxEvent): boolean =>
+  ev.meta?.kind === "judged" && (ev.meta.filter_why ?? "").startsWith("filter unavailable:");
+
 /** The inbox events of the last REPLAY_HOURS nobody answered (newest REPLAY_MAX), from the inbox text read once. */
 export function unanswered(inboxText: string, handledText: string, now = Date.now()): InboxEvent[] {
   const handled = jsonLines<Handled>(handledText);
@@ -77,7 +81,7 @@ export function unanswered(inboxText: string, handledText: string, now = Date.no
   const baseline = Math.max(0, ...handled.filter((h) => h.baseline).map((h) => Date.parse(h.at)));
   const from = Math.max(now - REPLAY_HOURS * 3_600_000, baseline);
   return jsonLines<InboxEvent>(inboxText)
-    .filter((ev) => ev.meta && Date.parse(ev.meta.ts ?? "") >= from && !answered(ev, handled))
+    .filter((ev) => ev.meta && Date.parse(ev.meta.ts ?? "") >= from && !isFailOpen(ev) && !answered(ev, handled))
     .slice(-REPLAY_MAX);
 }
 
