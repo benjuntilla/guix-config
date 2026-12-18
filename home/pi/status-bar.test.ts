@@ -4,6 +4,7 @@ import extension, { iconFor } from "../dotfiles/.pi/agent/extensions/status-bar"
 
 assert.equal(iconFor("anthropic"), "✻");
 assert.equal(iconFor("anthropic-2"), "✻", "multi-pass accounts share the provider's icon");
+assert.equal(iconFor("kiro"), "◆");
 assert.equal(iconFor("something-new"), "●");
 
 const handlers = new Map<string, Function>();

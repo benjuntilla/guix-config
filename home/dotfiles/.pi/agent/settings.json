@@ -28,7 +28,8 @@
         "opencode-go/*",
         "github-copilot/*",
         "xai/*",
-        "foundry/*"
+        "foundry/*",
+        "kiro/*"
       ]
     }
   },
@@ -48,12 +49,20 @@
     "npm:pi-compact-tools@0.18.0",
     "npm:pi-away@0.1.5",
     "npm:pi-background@0.4.17",
-    "npm:pi-antigravity@0.17.0"
+    "npm:pi-antigravity@0.17.0",
+    "npm:pi-provider-kiro@0.12.3"
   ],
   "showHardwareCursor": true,
   "enableInstallTelemetry": false,
   "tuiMode": "regular",
   "warnings": {
     "anthropicExtraUsage": false
+  },
+  "pi-provider-kiro": {
+    "showUsageInFooter": true,
+    "usageTracking": {
+      "estimateDollarValue": true,
+      "estimateCacheUsage": true
+    }
   }
 }

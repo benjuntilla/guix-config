@@ -22,6 +22,7 @@ export const ICONS: Record<string, string> = {
 	openrouter: "⇄",
 	opencode: "⌬",
 	"opencode-go": "⌬",
+	kiro: "◆",
 	multipass: "⇆",
 };
 // Multi-pass accounts are named like anthropic-2
