@@ -29,7 +29,7 @@ import { homedir } from 'os'
 import { join, sep } from 'path'
 import { judge, remember } from './filter'
 import { loadSecrets } from './secrets'
-import { channelPolicy } from './policy'
+import { channelPolicy, isBotOwnedThread } from './policy'
 
 const STATE_DIR = process.env.DISCORD_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'discord')
 const ACCESS_FILE = join(STATE_DIR, 'access.json')
@@ -135,6 +135,8 @@ type GateResult =
 
 // Message IDs we recently sent, so a reply to the bot counts as a mention without fetchReference().
 const recentSentIds = new Set<string>()
+// Threads the bot started or posted in: every message in them is delivered, even under filter "model".
+const botThreadIds = new Set<string>()
 const dmChannelUsers = new Map<string, string>()
 function noteSent(id: string): void {
   recentSentIds.add(id)
@@ -153,16 +155,26 @@ async function gate(msg: Message): Promise<GateResult> {
   if (!policy) return { action: 'drop' }
   const groupAllowFrom = policy.allowFrom ?? []
   if (groupAllowFrom.length > 0 && !groupAllowFrom.includes(senderId)) return { action: 'drop' }
+  const inThread = msg.channel.isThread()
+  const botOwnsThread = isBotOwnedThread({
+    isThread: inThread,
+    ownerId: inThread && 'ownerId' in msg.channel ? msg.channel.ownerId : null,
+    botUserId: client.user?.id,
+    knownBotThread: botThreadIds.has(msg.channelId),
+  })
+  // A thread the bot owns is a direct conversation: deliver everything in it, before the decision model.
+  if (botOwnsThread) return { action: 'deliver', access, kind: 'thread' }
   // Mentions and replies to the bot always bypass the decision model: "are you awake" must not be lost to a model error.
   if (await isMentioned(msg, access.mentionPatterns)) return { action: 'deliver', access, kind: 'mention_or_reply' }
   if (policy.filter) {
-    if (policy.filter !== 'model' && msg.channel.isThread()) return { action: 'deliver', access, kind: 'thread' }
+    if (policy.filter !== 'model' && inThread) return { action: 'deliver', access, kind: 'thread' }
     const verdict = await judge({
       channelId: msg.channelId,
       channelName: 'name' in msg.channel && msg.channel.name ? msg.channel.name : msg.channelId,
       who: msg.author.username,
       text: msg.content,
       attachments: msg.attachments.size,
+      attachmentNames: [...msg.attachments.values()].map(a => a.name).filter((n): n is string => Boolean(n)),
     })
     return verdict.deliver ? { action: 'deliver', access, kind: 'judged', why: verdict.why } : { action: 'drop' }
   }
@@ -295,6 +307,7 @@ tool(
   async ({ chat_id, text: body, reply_to, files = [] }) => {
     const ch = await fetchAllowedChannel(chat_id)
     if (!('send' in ch)) throw new Error('channel is not sendable')
+    if (ch.isThread()) botThreadIds.add(ch.id)
     for (const f of files) {
       assertSendable(f)
       const size = statSync(f).size
@@ -429,7 +442,7 @@ tool(
 
 tool(
   'create_thread',
-  "Start a public thread in a server text or announcement channel. Use when someone asks for a thread, or to move a long side topic out of the channel. Returns the thread ID — post in it with reply, passing that ID as chat_id. @mention someone in the thread (<@user_id>) to add them to it. The parent channel's access rules, including its mention requirement, apply inside the thread.",
+  "Start a public thread in a server text or announcement channel. Use when someone asks for a thread, or to move a long side topic out of the channel. Returns the thread ID — post in it with reply, passing that ID as chat_id. @mention someone in the thread (<@user_id>) to add them to it. The channel's allowlist and sender rules apply inside the thread; messages in a thread you start reach you automatically.",
   {
     chat_id: z.string().describe('The parent channel.'),
     name: z.string().describe('Thread title, 1-100 characters.'),
@@ -444,7 +457,9 @@ tool(
     }
     let out: string
     try {
-      out = `thread created (id: ${(await ch.threads.create({ name, startMessage: message_id })).id})`
+      const thread = await ch.threads.create({ name, startMessage: message_id })
+      botThreadIds.add(thread.id)
+      out = `thread created (id: ${thread.id})`
     } catch (err) {
       const code = (err as { code?: unknown }).code
       if (code === 50001 || code === 50013) {
@@ -452,12 +467,10 @@ tool(
       }
       if (code === 10008) throw new Error(`no message ${message_id} in channel ${ch.id} — it may be deleted or in another channel`)
       if (code !== 160004) throw err // 160004: the message already has a thread, which shares the message's ID
+      botThreadIds.add(message_id!)
       out = `message already has a thread, which keeps its current name (id: ${message_id})`
     }
-    out += ' — use it as chat_id to reply there.'
-    if (channelPolicy(loadAccess().groups, ch.id)?.requireMention ?? true) {
-      out += ' As in the parent channel, people must @mention you or reply to one of your messages to reach you there.'
-    }
+    out += ' — use it as chat_id to reply there. Messages in this thread reach you automatically; no @mention is needed.'
     return out
   },
 )

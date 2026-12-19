@@ -104,7 +104,7 @@ function log(entry: Record<string, unknown>): void {
 }
 
 export async function judge(
-  input: { channelId: string; channelName: string; who: string; text: string; attachments: number },
+  input: { channelId: string; channelName: string; who: string; text: string; attachments: number; attachmentNames?: string[] },
   fetchImpl: typeof fetch = fetch,
 ): Promise<Verdict> {
   const failOpen = (process.env.DISCORD_FILTER_FAIL ?? 'deliver') !== 'drop'
@@ -112,7 +112,14 @@ export async function judge(
   const started = Date.now()
   let verdict: Verdict
 
-  const text = input.text.trim()
+  const rawText = input.text.trim()
+  const names = (input.attachmentNames ?? []).map(n => n.trim()).filter(Boolean)
+  const attachmentSuffix =
+    input.attachments > 0 || names.length > 0
+      ? `[attachments: ${names.length > 0 ? names.join(', ') : `${input.attachments} file(s)`}]`
+      : ''
+  const text = rawText && attachmentSuffix ? `${rawText} ${attachmentSuffix}` : rawText || attachmentSuffix
+  const loggedText = `${rawText.slice(0, 80)}${attachmentSuffix ? `${rawText ? ' ' : ''}${attachmentSuffix}` : ''}`
   const apiKey = resolveOpenRouterKey()
   if (text.length < 4 && input.attachments === 0) {
     verdict = { deliver: false, why: 'too short to act on' }
@@ -190,7 +197,7 @@ export async function judge(
       verdict = fail(e instanceof Error ? e.name : 'error')
     }
   }
-  log({ channel: input.channelName, who: input.who, text: text.slice(0, 80), ...verdict, ms: Date.now() - started })
+  log({ channel: input.channelName, who: input.who, text: loggedText, ...verdict, ms: Date.now() - started })
   return verdict
 }
 
