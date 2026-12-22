@@ -1,0 +1,52 @@
+diff --git a/dist/ui/agent-widget.js b/dist/ui/agent-widget.js
+index a55537f..838d919 100644
+--- a/dist/ui/agent-widget.js
++++ b/dist/ui/agent-widget.js
+@@ -544,21 +544,7 @@ export class AgentWidget {
+             }
+             return;
+         }
+-        // Status bar — only call setStatus when the text actually changes
+-        let newStatusText;
+-        if (hasActive) {
+-            const statusParts = [];
+-            if (runningCount > 0)
+-                statusParts.push(`${runningCount} running`);
+-            if (queuedCount > 0)
+-                statusParts.push(`${queuedCount} queued`);
+-            const total = runningCount + queuedCount;
+-            newStatusText = `${statusParts.join(", ")} agent${total === 1 ? "" : "s"}`;
+-        }
+-        if (newStatusText !== this.lastStatusText) {
+-            this.uiCtx.setStatus("subagents", newStatusText);
+-            this.lastStatusText = newStatusText;
+-        }
++        // No footer count: the widget above the editor already lists every agent.
+         this.widgetFrame++;
+         // Register widget callback once; subsequent updates use requestRender()
+         // which re-invokes render() without replacing the component (avoids layout thrashing).
+diff --git a/src/ui/agent-widget.ts b/src/ui/agent-widget.ts
+index 48fe0ac..8ce48b6 100644
+--- a/src/ui/agent-widget.ts
++++ b/src/ui/agent-widget.ts
+@@ -619,19 +619,7 @@ export class AgentWidget {
+       return;
+     }
+ 
+-    // Status bar — only call setStatus when the text actually changes
+-    let newStatusText: string | undefined;
+-    if (hasActive) {
+-      const statusParts: string[] = [];
+-      if (runningCount > 0) statusParts.push(`${runningCount} running`);
+-      if (queuedCount > 0) statusParts.push(`${queuedCount} queued`);
+-      const total = runningCount + queuedCount;
+-      newStatusText = `${statusParts.join(", ")} agent${total === 1 ? "" : "s"}`;
+-    }
+-    if (newStatusText !== this.lastStatusText) {
+-      this.uiCtx.setStatus("subagents", newStatusText);
+-      this.lastStatusText = newStatusText;
+-    }
++    // No footer count: the widget above the editor already lists every agent.
+ 
+     this.widgetFrame++;
+ 
