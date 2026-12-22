@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stand-in for ALSA's arecord that records from the Mac's microphone through wireme.
+# Claude Code's /voice dictation looks for arecord or SoX, and FreeBSD's SoX can't record from PulseAudio.
+# Understands what Claude Code passes: arecord -f S16_LE -r RATE -c CHANNELS -t raw [-q] [FILE|-]
+rate=16000 channels=1 out=-
+while [ $# -gt 0 ]; do
+	case $1 in
+	--version) echo "arecord: wireme stand-in"; exit 0 ;;
+	-r) rate=$2; shift ;;
+	-c) channels=$2; shift ;;
+	-f) [ "$2" = S16_LE ] || { echo "arecord: only S16_LE is supported" >&2; exit 1; }; shift ;;
+	-t) [ "$2" = raw ] || { echo "arecord: only raw output is supported" >&2; exit 1; }; shift ;;
+	-q) ;;
+	-) out=- ;;
+	-*) echo "arecord: unsupported option $1" >&2; exit 1 ;;
+	*) out=$1 ;;
+	esac
+	shift
+done
+[ "$out" = - ] || exec > "$out"
+exec /compat/linux/usr/bin/parec --server=tcp:127.0.0.1:4713 --raw --format=s16le \
+	--rate="$rate" --channels="$channels" --latency-msec=50
