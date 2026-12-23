@@ -565,8 +565,9 @@ if (INBOUND) client.on('messagePollVoteAdd', (answer, userId) => {
 if (INBOUND) client.on('messageCreate', msg => {
   // Context for the decision model (bots included, so it sees what the agents posted). Nothing is delivered here.
   if (msg.content) remember(msg.channelId, msg.author.username, msg.content)
-  // Bot messages, and the system pointer that opens a thread started from a message, are never delivered.
-  if (msg.author.bot || msg.type === MessageType.ThreadStarterMessage) return
+  // Bots pass the same gate as people (Ben, 2026-12-23: The Crebain's files went unseen for 80 minutes). Never delivered: our own
+  // messages, and the system pointer that opens a thread started from a message.
+  if (msg.author.id === client.user?.id || msg.type === MessageType.ThreadStarterMessage) return
   handleInbound(msg).catch(e => process.stderr.write(`discord: handleInbound failed: ${e}\n`))
 })
 
@@ -644,7 +645,7 @@ async function catchUp(): Promise<void> {
     for (const ch of [...channels, ...threads]) {
       try {
         const msgs = await (ch as TextChannel).messages.fetch({ after, limit: 100 })
-        for (const m of msgs.values()) if (!m.author.bot && !seen.has(m.id) && m.type !== MessageType.ThreadStarterMessage) found.push(m)
+        for (const m of msgs.values()) if (m.author.id !== client.user?.id && !seen.has(m.id) && m.type !== MessageType.ThreadStarterMessage) found.push(m)
       } catch { unreadable++ }
     }
   }
