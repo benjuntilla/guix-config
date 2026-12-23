@@ -160,7 +160,8 @@ async function gate(msg: Message): Promise<GateResult> {
     isThread: inThread,
     ownerId: inThread && 'ownerId' in msg.channel ? msg.channel.ownerId : null,
     botUserId: client.user?.id,
-    knownBotThread: botThreadIds.has(msg.channelId),
+    // A thread opened on one of our messages has that message's id (Ben's threads on the changelog went unseen, 2026-12-23).
+    knownBotThread: botThreadIds.has(msg.channelId) || recentSentIds.has(msg.channelId),
   })
   // A thread the bot owns is a direct conversation: deliver everything in it, before the decision model.
   if (botOwnsThread) return { action: 'deliver', access, kind: 'thread' }
