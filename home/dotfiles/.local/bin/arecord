@@ -18,5 +18,5 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ "$out" = - ] || exec > "$out"
-exec /compat/linux/usr/bin/parec --server=tcp:127.0.0.1:4713 --raw --format=s16le \
+exec /compat/linux/usr/bin/parec --server="unix:$HOME/.local/state/wireme/sound-4713" --raw --format=s16le \
 	--rate="$rate" --channels="$channels" --latency-msec=50
